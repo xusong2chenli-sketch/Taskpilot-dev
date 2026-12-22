@@ -2,7 +2,13 @@
 
 ## 0.1.5 开发测试版（2026-12-22）——发送安全与可靠性加固
 
-基线：0.1.4（基准 Commit 416a998b98e615aae3d445cf7daaac724c08a5e4）。分支 `feature/TP-015-send-safety`，增量开发，未推倒重写、未换技术栈（Python/PySide6/SQLite）、未删既有功能与历史数据、未改授权规则。**数据库 v3→v4（只增不改不删）**。182 项测试全部通过（旧 145 项全保留，其中 4 处与 needs_review 新语义根本矛盾的断言按书面豁免改写；新增 37 项）。**待 ChatGPT 第五次审核，未认定正式通过版本。** 最终原则：宁可让不确定任务等待人工核验，也不冒险重复发送。
+基线：0.1.4（基准 Commit 416a998b98e615aae3d445cf7daaac724c08a5e4）。分支 `feature/TP-015-send-safety`，增量开发，未推倒重写、未换技术栈（Python/PySide6/SQLite）、未删既有功能与历史数据、未改授权规则。**数据库 v3→v4→v5（只增不改不删）**。首轮 182 项测试全部通过（旧 145 项全保留，其中 4 处与 needs_review 新语义根本矛盾的断言按书面豁免改写；新增 37 项）；**复审修复轮后全量 192 项 OK**（新增 10 项）。**第五次审核三个 P0 已修复，待第六次复审，未认定正式通过版本，不得提前合并。** 最终原则：宁可让不确定任务等待人工核验，也不冒险重复发送。
+
+### 复审修复轮（2026-12-22，第五次审核三个 P0）
+- **fix(send) P0-1**（1a927e6ae8e54e8713822a1f5c046d4f451918fb）：执行序号改为 authorize 事务内 `MAX(attempt)+1` 独立分配，与 retry_count 解耦；人工确认未发送重新入队后不再撞 UNIQUE(task_id,attempt)，任务可再次授权发送；首次执行序号恒为 1。新增首次执行与多轮核验递增测试。
+- **fix(send) P0-2**（6f67b28a6930646807e76f22653efd14a63b8efe）：租约心跳（send_leases 增 heartbeat_at/fence_token，**v4→v5 迁移只增列+活跃租约心跳回填**）；发送期间 daemon 心跳线程续租（默认 5 秒）；recover_stale/节点修改接管前 lease_alive 存活确认——**存活不接管**；接管时 rotate_fence 轮换隔离令牌，旧执行者心跳/finalize/释放三处条件校验全部失效（迟到完成无法改写状态、不误释新租约）；节点修改延长等待后 force 强制接管转 needs_review。新增 HeartbeatFencingTests 7 项。
+- **fix(scheduler) P0-3**（06cb70894dfedef1a41728095274a18c6a1886aa）：已认领但 authorize 因节点修改锁拒绝时，release_claim_to_pending 条件 UPDATE 安全恢复 pending（不计失败、写日志），修改完成后正常调度恢复；其他授权拒绝仍 failed。新增真实改节点全流程测试。
+- 复审轮全量回归：**Ran 192 tests in 37.376s OK**（core27/reliability37/stability17/gui20/node_rule44/send_safety47）；compileall 通过。文档同步更新（测试报告第九节、测试日志复审轮、PR 材料 HEAD 与提交清单、迁移说明 v5 章节等）。
 
 ### 新增（P0）
 - **统一发送授权服务**（`taskpilot/services/send_authorization.py` 新建）：authorize 单事务（修改锁检查→节点快照 wxid+version→精确匹配→唯一执行记录→发送租约）；mark_sending；release_abandoned/release_task_inflight；wait_leases_drained（默认 10 秒）；abort_inflight_to_review；cleanup_stale_lock。消除 0.1.4 GuardedSender 校验后节点恰变更的残余竞态。
@@ -46,6 +52,12 @@
 - 430c6750d5a48852234d775284d91aaff954a761 test(reliability)
 - 328078de7ad989fb7e0ca606d0099ea9b601f323 build(docs): 版本收口 0.1.5 与交付文档
 - 07147cd33eaac8de1b870cd2bdfd73c58f9edbaa docs(pr): TP-015 合并请求材料
+- 37430ea33a647e9b5ea20e93dfb8f7452656cea8 docs(pr): 补全收口与材料提交号引用
+- dfcc865cd4a7bc24c146890f23c43a3a45844341 docs(test): 补记 ZIP 解压复验结果（182 项 OK）
+- 1a927e6ae8e54e8713822a1f5c046d4f451918fb fix(send): 执行序号独立递增（复审P0-1）
+- 6f67b28a6930646807e76f22653efd14a63b8efe fix(send): 心跳+存活确认+fencing，v5迁移（复审P0-2）
+- 06cb70894dfedef1a41728095274a18c6a1886aa fix(scheduler): 修改期间安全回队pending（复审P0-3）
+- 其后为复审轮文档收口提交，以远程分支最新 HEAD 为准。
 
 ## 0.1.4 开发测试版（2026-12-22）——单机单节点 wxid 规则落地
 

@@ -1,10 +1,10 @@
 # TaskPilot 项目状态
-- 当前版本：0.1.5 开发测试版（**待 ChatGPT 第五次代码审核，未认定正式通过**）
+- 当前版本：0.1.5 开发测试版（**第五次审核三个 P0 已修复，待 ChatGPT 第六次复审，未认定正式通过，不得提前合并**）
 - 基线：0.1.4（基准 Commit 416a998b98e615aae3d445cf7daaac724c08a5e4；分支 feature/TP-015-send-safety 基于 origin/develop=6a2b38f）
 - 主题：发送安全与可靠性加固（增量开发，未推倒重写，未删既有功能，未改授权规则）
 - Python：3.11+（本轮测试实际执行环境 Python 3.14.6）
 - UI：PySide6_Essentials 6.12.1 + shiboken6 6.12.1（技术栈未变）
-- 数据库：SQLite，结构版本 **4**（v3→v4 只增不改不删；v0 旧库逐级自动迁移，数据零丢失）
+- 数据库：SQLite，结构版本 **5**（v3→v4→v5 只增不改不删；v0 旧库逐级自动迁移，数据零丢失；v5 为复审 P0-2 心跳/fencing 增列）
 - API 接口版本：待外部平台资料确认（当前仅适配器接口 + 模拟数据源）
 
 ## 本轮实现（0.1.5，对应任务书 P0×4 + P1×2）
@@ -14,6 +14,12 @@
 4. **P0 节点修改安全**：单机单节点规则与五层校验链全保留；修改期间禁新发送；在途安全完成或转核验；旧节点任务不得在新节点执行；不删除历史任务与发送日志（change_node 前后 send_logs 逐行相等测试）；不匹配 pending/retry_wait 清扫 failed 记原因；sending 与终态不动。
 5. **P1 人工核验服务与界面**：`services/review_service.py`（list_pending 联最近执行上下文；confirm_sent→simulated、confirm_not_sent→pending 保留 retry_count；reason 必填 strip 空拒绝；条件 UPDATE WHERE status='needs_review' 防并发，双操作并发仅一成功；同事务 send_logs+review_logs+执行记录终态+残留租约 closed_by_review）。GUI：主窗口"待核验任务"→ReviewDialog 8 列（任务ID/外部任务ID/节点wxid/群名称/计划发送时间/最近执行时间/最后错误或不确定原因/核验状态）+确认已发送/确认未发送并重新入队/查看执行日志/刷新/关闭；二次确认默认 No+原因必填（空原因警告拦截）；ExecutionLogDialog 9 列执行记录+5 列核验记录；STATUS_LABELS 增"待人工核验"。
 6. **P1 回归测试**：旧 145 项全保留（4 处断言按书面豁免改写：test_reliability RecoveryTests 三用例+test_stability:188，均为 needs_review 新语义；test_node_rule 链式迁移断言改 SCHEMA_VERSION 属数据适配）；新增 tests/test_send_safety.py 37 项（迁移零丢失3/授权幂等7/节点并发7/异常释租2/崩溃恢复3/核验闭环6/多线程多进程2/offscreen GUI7）。**全量 182 项 OK（36.265s）**，完整原始日志 docs/测试日志_0.1.5.md。
+
+## 复审修复轮（第五次审核三个 P0，2026-12-22）
+1. **P0-1 执行序号独立递增**：authorize 事务内 `MAX(attempt)+1` 分配，与 retry_count 解耦；核验重入队不再撞 UNIQUE(task_id,attempt)；首次执行恒为 1。提交 1a927e6ae8e54e8713822a1f5c046d4f451918fb。
+2. **P0-2 心跳+存活确认+fencing（v4→v5）**：send_leases 增 heartbeat_at/fence_token；发送期间 daemon 心跳线程续租（默认 5s）；recover_stale/节点修改接管前 lease_alive 检查，**存活不接管**；接管 rotate_fence 轮换令牌——旧执行者心跳续租/finalize 主 UPDATE（EXISTS 令牌条件）/release_abandoned 三处全部失效；节点修改延长等待后 force 强制接管转 needs_review。提交 6f67b28a6930646807e76f22653efd14a63b8efe。
+3. **P0-3 修改期间安全回队**：authorize 因修改锁拒绝时 release_claim_to_pending 条件恢复 pending（不计失败、同事务写日志），修改完成后正常调度；其他拒绝仍 failed。提交 06cb70894dfedef1a41728095274a18c6a1886aa。
+4. 新增 10 项测试（首次序号/多轮核验/HeartbeatFencing×7/真实改节点回队全流程）；全量 **192 项 OK（37.376s）**。
 
 ## 已真实实现（0.1.2/0.1.3/0.1.4 建立，本轮全部保留）
 - 原子认领（条件 UPDATE+SQLite 写锁）+claimed_at 凭据；终态与日志同事务；finalize 凭据校验
@@ -53,10 +59,11 @@
 - 关闭超时重试达上限后窗口保持并警告（保护性设计）；调度由 GUI 定时器触发，关闭即停；多实例防重限同一数据库文件
 
 ## 测试状态（真实执行）
-- 全量：**182 项全部通过（0 失败/0 错误/0 跳过）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety37（新增）
-- 旧 145 项全保留、不删除不跳过；4 处根本矛盾断言按书面豁免改写（见测试报告豁免表），其余原样
-- compileall 通过；windows 原生平台冒烟通过（标题 0.1.5、正常关闭）；ZIP 解压复验见测试报告
-- 详见 `docs/测试报告_0.1.5.md` 与 `docs/测试日志_0.1.5.md`
+- 全量（复审修复轮）：**192 项全部通过（0 失败/0 错误/0 跳过，37.376s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety47
+- 首轮 182 项日志与复审轮 192 项日志均完整保留（docs/测试日志_0.1.5.md）
+- 旧 145 项全保留、不删除不跳过；4 处根本矛盾断言按书面豁免改写（见测试报告豁免表），其余原样；复审轮另有心跳回填/锁拒绝断言适配（见测试报告 9.4）
+- compileall 通过；windows 原生平台冒烟通过（首轮，标题 0.1.5、正常关闭；复审轮 UI 无改动）；ZIP 解压复验见测试报告
+- 详见 `docs/测试报告_0.1.5.md`（第九节复审修复轮）与 `docs/测试日志_0.1.5.md`
 
 ## Git（分支与完整 Commit ID）
 - 分支：feature/TP-015-send-safety（基于 origin/develop=6a2b38f；main 未经审核不动）
@@ -67,9 +74,15 @@
 - 430c6750d5a48852234d775284d91aaff954a761 test(reliability): 专项测试37项
 - 328078de7ad989fb7e0ca606d0099ea9b601f323 build(docs): 版本收口 0.1.5 与交付文档
 - 07147cd33eaac8de1b870cd2bdfd73c58f9edbaa docs(pr): TP-015 合并请求材料（docs/PR材料_TP-015.md）
+- 37430ea33a647e9b5ea20e93dfb8f7452656cea8 docs(pr): 补全收口与材料提交号引用
+- dfcc865cd4a7bc24c146890f23c43a3a45844341 docs(test): 补记 ZIP 解压复验结果
+- 1a927e6ae8e54e8713822a1f5c046d4f451918fb fix(send): 执行序号独立递增（复审P0-1）
+- 6f67b28a6930646807e76f22653efd14a63b8efe fix(send): 心跳+存活确认+fencing，v5迁移（复审P0-2）
+- 06cb70894dfedef1a41728095274a18c6a1886aa fix(scheduler): 修改期间安全回队pending（复审P0-3）
+- 其后为复审轮文档收口提交，以远程分支最新 HEAD 为准
 
 ## 下一步
-1. **ChatGPT 第五次代码审核与测试（本轮交付前提，未审核不认定通过；审核通过才合并 main+Tag）**。
+1. **ChatGPT 第六次代码审核（复审修复轮提审；PR 仍为审核草稿，复审通过才合并 develop，发布时再合 main+Tag v0.1.5，不得提前合并）**。
 2. Windows 真实桌面人工验收（核验界面交互、节点修改并发桌面观察、长时间运行）。
 3. 真实发送方案设计：优先平台 API 幂等键；鼠标键盘模拟需发送存证+结果确认，needs_review 常态兜底；实现 send_with_key 与执行取消。
 4. needs_review 积压提醒；外部平台 API 资料到位后实现真实 TaskSourceAdapter。
