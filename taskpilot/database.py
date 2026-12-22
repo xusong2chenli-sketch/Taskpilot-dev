@@ -20,7 +20,14 @@ CREATE TABLE IF NOT EXISTS tasks (
  next_retry_at TEXT,
  last_error TEXT,
  claimed_at TEXT,
- review_reason TEXT
+ review_reason TEXT,
+ -- 0.1.6 v6（TP-016）：外部任务标准字段（历史库经迁移补列，默认值保持旧行为）
+ title TEXT NOT NULL DEFAULT '',
+ external_status TEXT NOT NULL DEFAULT 'pending',
+ external_created_at TEXT,
+ external_updated_at TEXT,
+ synced_at TEXT,
+ sync_error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status_time ON tasks(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_retry ON tasks(status, next_retry_at);
@@ -105,6 +112,42 @@ CREATE TABLE IF NOT EXISTS review_logs (
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
+-- 0.1.6 v6（TP-016）：外部任务十字段标准快照（追溯用）。raw_json 仅存脱敏摘要，
+-- 不得包含 API Key 等凭据；external_task_id UNIQUE 与 tasks 去重键一致。
+CREATE TABLE IF NOT EXISTS task_external_meta (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ task_id INTEGER NOT NULL,
+ external_task_id TEXT UNIQUE NOT NULL,
+ title TEXT NOT NULL DEFAULT '',
+ wxid TEXT NOT NULL DEFAULT '',
+ group_name TEXT NOT NULL DEFAULT '',
+ message TEXT NOT NULL DEFAULT '',
+ scheduled_at TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'pending',
+ source TEXT NOT NULL DEFAULT 'api',
+ external_created_at TEXT,
+ external_updated_at TEXT,
+ raw_json TEXT NOT NULL DEFAULT '',
+ redact_note TEXT NOT NULL DEFAULT '',
+ synced_at TEXT,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+-- 0.1.6 v6（TP-016）：外部状态变化日志（来源/时间/前后状态/原因，追加式不删除）。
+CREATE TABLE IF NOT EXISTS sync_status_logs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ task_id INTEGER NOT NULL,
+ external_task_id TEXT,
+ source TEXT NOT NULL DEFAULT 'api',
+ external_status TEXT NOT NULL,
+ from_status TEXT,
+ to_status TEXT,
+ reason TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_sync_status_task ON sync_status_logs(task_id);
 """
 
 class Database:

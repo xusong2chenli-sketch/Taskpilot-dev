@@ -1,0 +1,130 @@
+"""外部平台 API 配置服务（0.1.6 TP-016 §3，P0）。
+
+配置存 app_settings 单键 JSON（api_config），一次 UPSERT 原子写入，
+沿用 node_config 模式，程序重启后保留。
+
+安全约定（必须遵守）：
+- API Key 只以密码形式在界面显示；日志、异常、同步结果摘要、测试报告
+  一律使用掩码（mask_api_key），绝不输出原文，绝不提交 Git。
+- **存储安全未完成**：当前为本地明文 JSON 存储。Windows 凭据安全存储
+  （DPAPI / Credential Manager）仅预留方案，本轮未实现，不得声称已加密保护。
+- 无真实 API 文档：test_connection() 永远明确提示"尚未配置真实接口"，
+  绝不伪造连接成功；connection_state 只允许 unconfigured / mock_only。
+"""
+import json
+import logging
+from urllib.parse import urlparse
+
+from ..migrations import API_CONFIG_KEY, API_CONFIG_DEFAULT
+from ..repository import TaskRepository
+
+logger = logging.getLogger(__name__)
+
+# 连接状态约定：无真实接口资料，不存在 connected 态
+STATE_UNCONFIGURED = "unconfigured"
+STATE_MOCK_ONLY = "mock_only"
+
+def mask_api_key(key) -> str:
+    """API Key 掩码：任何日志/展示/报告只允许出现本函数结果。"""
+    text = str(key or "")
+    if not text:
+        return ""
+    return "****（已配置，长度 %s）" % len(text)
+
+def validate_base_url(url) -> str:
+    """API 地址格式校验：必须 http/https 且含主机名。非法抛 ValueError。"""
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    parsed = urlparse(text)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("API 地址格式非法：必须以 http:// 或 https:// 开头且包含主机名")
+    return text
+
+class ApiConfigService:
+    def __init__(self, repo: TaskRepository):
+        self.repo = repo
+
+    def get_config(self) -> dict:
+        """读取配置（缺键/坏 JSON 回退默认，不抛异常）。返回含 api_key 原文，
+        仅供界面密码框回填；任何展示/日志路径必须先经 mask_api_key。"""
+        raw = self.repo.get_setting(API_CONFIG_KEY)
+        data = dict(API_CONFIG_DEFAULT)
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    data.update(parsed)
+            except (ValueError, TypeError):
+                logger.warning("API 配置 JSON 损坏，回退默认配置（不输出原文）")
+        return data
+
+    def _save(self, config: dict) -> None:
+        self.repo.set_setting(API_CONFIG_KEY, json.dumps(config, ensure_ascii=False))
+
+    def save_config(self, base_url, api_key) -> dict:
+        """保存 API 地址与 Key（地址校验；Key 可空=未配置真实同步）。
+        日志只记录掩码，绝不记录 Key 原文。"""
+        url = validate_base_url(base_url)
+        key = str(api_key or "").strip()
+        config = self.get_config()
+        config["base_url"] = url
+        config["api_key"] = key
+        config["connection_state"] = STATE_MOCK_ONLY if (url and key) else STATE_UNCONFIGURED
+        self._save(config)
+        logger.info("API 配置已保存：地址=%s Key=%s 连接状态=%s",
+                    url or "（空）", mask_api_key(key) or "（空）", config["connection_state"])
+        return self.get_config()
+
+    def clear_config(self) -> dict:
+        """清空地址与 Key（保留自动同步开关与历史同步结果字段）。"""
+        config = self.get_config()
+        config["base_url"] = ""
+        config["api_key"] = ""
+        config["connection_state"] = STATE_UNCONFIGURED
+        self._save(config)
+        logger.info("API 配置已清空（地址与 Key 移除）")
+        return self.get_config()
+
+    def set_auto_sync_enabled(self, enabled: bool) -> dict:
+        config = self.get_config()
+        config["auto_sync_enabled"] = bool(enabled)
+        self._save(config)
+        logger.info("自动同步开关：%s", "启用" if enabled else "暂停")
+        return self.get_config()
+
+    def real_sync_ready(self) -> bool:
+        """真实 API 同步启用前提：地址与 Key 均已配置。
+        注意：即使就绪，本轮也无真实适配器——真实对接须等正式 API 文档。"""
+        config = self.get_config()
+        return bool(config.get("base_url")) and bool(config.get("api_key"))
+
+    def record_sync_result(self, summary: dict, error=None) -> None:
+        """记录最近一次同步时间/结果/错误（摘要不得包含 Key）。"""
+        config = self.get_config()
+        from datetime import datetime
+        config["last_sync_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        config["last_sync_result"] = {
+            "inserted": summary.get("inserted", 0),
+            "skipped": summary.get("skipped", 0),
+            "failed": summary.get("failed", 0),
+            "simulated": summary.get("simulated", True),
+        }
+        config["last_sync_error"] = str(error) if error else None
+        self._save(config)
+
+    def test_connection(self) -> dict:
+        """测试连接：当前没有真实 API 资料，必须明确提示尚未配置真实接口，
+        不得伪造连接成功。返回 {"ok": False, "message": ...}。"""
+        config = self.get_config()
+        if not config.get("base_url") or not config.get("api_key"):
+            message = ("尚未配置真实接口：请先填写 API 地址与 API Key。"
+                       "当前版本未获得外部平台正式 API 文档，无法进行真实连接测试；"
+                       "开发测试请使用模拟数据源（MockTaskAdapter）。")
+        else:
+            message = ("尚未配置真实接口：已保存地址与 Key（Key=%s），但当前版本未获得"
+                       "外部平台正式 API 文档（请求方式/鉴权/响应结构未定），"
+                       "不会发起真实请求，也不伪造连接成功。模拟同步可正常使用。"
+                       % mask_api_key(config.get("api_key")))
+        logger.info("API 连接测试：%s", message)
+        return {"ok": False, "message": message}

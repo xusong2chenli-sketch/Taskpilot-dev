@@ -19,6 +19,11 @@
 - v5（0.1.5 复审修复）：send_leases 增列 heartbeat_at（执行者存活心跳）与
   fence_token（隔离令牌）。活跃租约回填 heartbeat_at=acquired_at（视为刚续约，
   避免升级瞬间误判失联）；历史已释放租约与全部任务/日志不改动。只增不改不删。
+- v6（0.1.6 TP-016）：外部平台任务同步基础。新表 task_external_meta（外部任务
+  十字段标准快照，external_task_id UNIQUE，原始报文仅存脱敏摘要）、
+  sync_status_logs（外部状态变化日志：来源/时间/前后状态/原因）；
+  app_settings 补播 api_config / api_task_group_config 默认 JSON 键（已存在不覆盖）。
+  tasks/send_logs/send_executions/review_logs 一律不动。只增不改不删。
 
 迁移规则：
 - 旧库（user_version=0 且有 tasks 表）识别为 v1，先置 1 再逐级迁移（不得跳级）。
@@ -34,7 +39,7 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # 节点配置存储约定（0.1.4）：app_settings 单键 JSON，一次 UPSERT 原子写入，
 # 避免多键分写造成崩溃后半配置态。state: unconfigured/configured/pending_confirm。
@@ -223,9 +228,99 @@ def _migrate_4_to_5(conn: sqlite3.Connection) -> None:
         WHERE released_at IS NULL AND heartbeat_at IS NULL""")
     logger.info("迁移 v4→v5 完成：租约 heartbeat_at/fence_token（活跃租约回填心跳，既有数据保留）")
 
+# 0.1.6 TP-016：外部平台配置存储约定（app_settings 单键 JSON，原子写入）。
+# api_config 含 API Key：明文存储（Windows 凭据安全存储仅预留，未实现，见交付文档），
+# 日志/异常/界面展示一律脱敏，绝不写入 Git。
+API_CONFIG_KEY = "api_config"
+API_TASK_GROUP_CONFIG_KEY = "api_task_group_config"
+
+API_CONFIG_DEFAULT = {
+    "base_url": "",
+    "api_key": "",
+    "auto_sync_enabled": True,
+    "connection_state": "unconfigured",  # unconfigured / mock_only（无真实接口资料，不得伪造 connected）
+    "last_sync_at": None,
+    "last_sync_result": None,
+    "last_sync_error": None,
+}
+API_TASK_GROUP_CONFIG_DEFAULT = {
+    "enabled": False,
+    "default_group_name": "",
+    "mapping_ready": False,   # 群名称映射规则尚未建立：外部群名不得自动等同实际企微群名
+    "mappings": {},           # 预留：外部群名 -> 实际企微群名（后续阶段实现管理界面）
+}
+
+def _seed_setting_if_absent(conn: sqlite3.Connection, key: str, default: dict) -> None:
+    """幂等补播配置键：已存在一律不覆盖（保护用户后来的配置）。"""
+    row = conn.execute("SELECT value FROM app_settings WHERE key=?", (key,)).fetchone()
+    if row is not None:
+        return
+    conn.execute("INSERT INTO app_settings(key,value) VALUES(?,?)",
+                 (key, json.dumps(default, ensure_ascii=False)))
+
+def _migrate_5_to_6(conn: sqlite3.Connection) -> None:
+    """v5→v6（TP-016）：外部平台任务同步基础。只增不改不删。
+
+    - tasks 增列：title/external_status/external_created_at/external_updated_at/
+      synced_at/sync_error（历史任务默认值补齐，行为不变：external_status 默认
+      pending 不影响既有调度——调度只认本地 status）。
+    - 新表 task_external_meta：外部任务十字段标准快照 + 脱敏原始报文摘要，
+      external_task_id UNIQUE 与 tasks 去重键一致，便于追溯。
+    - 新表 sync_status_logs：外部状态变化日志（来源/时间/前后状态/原因）。
+    - app_settings 补播 api_config / api_task_group_config 默认键（已存在不覆盖）。
+    历史任务、发送日志、执行记录、核验记录、租约一律不动。
+    """
+    task_cols = _table_columns(conn, "tasks")
+    for col, ddl in (
+        ("title", "ALTER TABLE tasks ADD COLUMN title TEXT NOT NULL DEFAULT ''"),
+        ("external_status", "ALTER TABLE tasks ADD COLUMN external_status TEXT NOT NULL DEFAULT 'pending'"),
+        ("external_created_at", "ALTER TABLE tasks ADD COLUMN external_created_at TEXT"),
+        ("external_updated_at", "ALTER TABLE tasks ADD COLUMN external_updated_at TEXT"),
+        ("synced_at", "ALTER TABLE tasks ADD COLUMN synced_at TEXT"),
+        ("sync_error", "ALTER TABLE tasks ADD COLUMN sync_error TEXT"),
+    ):
+        if col not in task_cols:
+            conn.execute(ddl)
+    conn.execute("""CREATE TABLE IF NOT EXISTS task_external_meta (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL,
+        external_task_id TEXT UNIQUE NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        wxid TEXT NOT NULL DEFAULT '',
+        group_name TEXT NOT NULL DEFAULT '',
+        message TEXT NOT NULL DEFAULT '',
+        scheduled_at TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        source TEXT NOT NULL DEFAULT 'api',
+        external_created_at TEXT,
+        external_updated_at TEXT,
+        raw_json TEXT NOT NULL DEFAULT '',
+        redact_note TEXT NOT NULL DEFAULT '',
+        synced_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS sync_status_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL,
+        external_task_id TEXT,
+        source TEXT NOT NULL DEFAULT 'api',
+        external_status TEXT NOT NULL,
+        from_status TEXT,
+        to_status TEXT,
+        reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sync_status_task ON sync_status_logs(task_id)")
+    _seed_setting_if_absent(conn, API_CONFIG_KEY, API_CONFIG_DEFAULT)
+    _seed_setting_if_absent(conn, API_TASK_GROUP_CONFIG_KEY, API_TASK_GROUP_CONFIG_DEFAULT)
+    logger.info("迁移 v5→v6 完成：外部任务快照/状态日志表、tasks 外部字段、API 与任务群配置默认键（既有数据保留）")
+
 # 迁移登记处：{目标版本: 迁移函数(conn)}
 _MIGRATIONS: dict = {2: _migrate_1_to_2, 3: _migrate_2_to_3, 4: _migrate_3_to_4,
-                     5: _migrate_4_to_5}
+                     5: _migrate_4_to_5, 6: _migrate_5_to_6}
 
 def apply_migrations(conn: sqlite3.Connection, schema_sql: str) -> int:
     """在已连接数据库上执行版本识别与迁移，返回最终 user_version。
@@ -248,6 +343,9 @@ def apply_migrations(conn: sqlite3.Connection, schema_sql: str) -> int:
             conn.executescript(schema_sql)
             seed_node_config(conn, "unconfigured", operation="新建数据库",
                              detail="全新数据库，节点未配置；配置前禁止任务执行")
+            # 0.1.6：新库与升级库一致，补播 API/任务群默认配置键（幂等，不覆盖）
+            _seed_setting_if_absent(conn, API_CONFIG_KEY, API_CONFIG_DEFAULT)
+            _seed_setting_if_absent(conn, API_TASK_GROUP_CONFIG_KEY, API_TASK_GROUP_CONFIG_DEFAULT)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             logger.info("新建数据库，schema 版本 %s（节点未配置）", SCHEMA_VERSION)
             return SCHEMA_VERSION

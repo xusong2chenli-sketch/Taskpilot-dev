@@ -14,9 +14,12 @@ class TaskRepository:
         外部任务 ID 的唯一约束冲突（并发重复返回 None），其他约束错误仍正常抛出，
         不使用 INSERT OR IGNORE 以免掩盖数据错误。"""
         with self.db.transaction() as c:
-            cur = c.execute("""INSERT INTO tasks(external_task_id,wxid,group_name,message,scheduled_at,status,source)
-                VALUES(?,?,?,?,?,?,?)
-                ON CONFLICT(external_task_id) DO NOTHING""", (task.external_task_id,task.wxid,task.group_name,task.message,task.scheduled_at,task.status,task.source))
+            cur = c.execute("""INSERT INTO tasks(external_task_id,wxid,group_name,message,scheduled_at,status,source,
+                    title,external_status,external_created_at,external_updated_at,synced_at,sync_error)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(external_task_id) DO NOTHING""",
+                (task.external_task_id,task.wxid,task.group_name,task.message,task.scheduled_at,task.status,task.source,
+                 task.title,task.external_status,task.external_created_at,task.external_updated_at,task.synced_at,task.sync_error))
             return int(cur.lastrowid) if cur.rowcount > 0 else None
 
     def update(self, task: Task) -> bool:
@@ -43,8 +46,9 @@ class TaskRepository:
         return [dict(r) for r in rows]
 
     def search_tasks(self, status: Optional[str] = None, group_keyword: str = "",
-                     wxid_keyword: str = "") -> list[dict]:
-        """按状态精确匹配 + 群名称/wxid 模糊搜索（0.1.2 界面筛选用，只读）。"""
+                     wxid_keyword: str = "", external_keyword: str = "") -> list[dict]:
+        """按状态精确匹配 + 群名称/wxid 模糊搜索（0.1.2 界面筛选用，只读）。
+        0.1.6：external_keyword 同时模糊匹配外部任务 ID 与标题（TP-016 §9 按外部编号查询）。"""
         sql = "SELECT * FROM tasks WHERE 1=1"
         params: list = []
         if status:
@@ -56,6 +60,10 @@ class TaskRepository:
         if wxid_keyword:
             sql += " AND wxid LIKE ? ESCAPE '\\'"
             params.append("%" + _escape_like(wxid_keyword) + "%")
+        if external_keyword:
+            sql += " AND (external_task_id LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')"
+            kw = "%" + _escape_like(external_keyword) + "%"
+            params.extend([kw, kw])
         sql += " ORDER BY scheduled_at,id"
         with self.db.transaction() as c:
             rows = c.execute(sql, params).fetchall()
@@ -292,3 +300,83 @@ class TaskRepository:
         with self.db.transaction() as c:
             c.execute("""INSERT INTO app_settings(key,value) VALUES(?,?)
                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",(key,value))
+
+    # ---- 0.1.6 TP-016：外部任务标准快照 / 外部状态变化日志 ----
+
+    def upsert_external_meta(self, meta: dict) -> None:
+        """保存外部任务十字段标准快照（按 external_task_id 幂等更新）。
+        raw_json 只允许存脱敏后的原始报文摘要，不得包含 API Key 等凭据。"""
+        with self.db.transaction() as c:
+            c.execute("""INSERT INTO task_external_meta(task_id,external_task_id,title,wxid,group_name,
+                    message,scheduled_at,status,source,external_created_at,external_updated_at,
+                    raw_json,redact_note,synced_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(external_task_id) DO UPDATE SET
+                    task_id=excluded.task_id, title=excluded.title, wxid=excluded.wxid,
+                    group_name=excluded.group_name, message=excluded.message,
+                    scheduled_at=excluded.scheduled_at, status=excluded.status, source=excluded.source,
+                    external_created_at=excluded.external_created_at, external_updated_at=excluded.external_updated_at,
+                    raw_json=excluded.raw_json, redact_note=excluded.redact_note,
+                    synced_at=excluded.synced_at, updated_at=CURRENT_TIMESTAMP""",
+                (meta["task_id"], meta["external_task_id"], meta.get("title", ""), meta.get("wxid", ""),
+                 meta.get("group_name", ""), meta.get("message", ""), meta.get("scheduled_at", ""),
+                 meta.get("status", "pending"), meta.get("source", "api"),
+                 meta.get("external_created_at"), meta.get("external_updated_at"),
+                 meta.get("raw_json", ""), meta.get("redact_note", ""), meta.get("synced_at")))
+
+    def get_external_meta(self, external_id: str) -> Optional[dict]:
+        with self.db.transaction() as c:
+            row = c.execute("SELECT * FROM task_external_meta WHERE external_task_id=?", (external_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_external_meta(self) -> list[dict]:
+        with self.db.transaction() as c:
+            rows = c.execute("SELECT * FROM task_external_meta ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+
+    def add_sync_status_log(self, task_id: int, external_status: str, from_status: Optional[str],
+                            to_status: Optional[str], reason: str = "", source: str = "api",
+                            external_task_id: Optional[str] = None) -> int:
+        """外部状态变化日志（来源/时间/前后状态/原因，追加式）。"""
+        with self.db.transaction() as c:
+            cur = c.execute("""INSERT INTO sync_status_logs(task_id,external_task_id,source,external_status,
+                    from_status,to_status,reason) VALUES(?,?,?,?,?,?,?)""",
+                (task_id, external_task_id, source, external_status, from_status, to_status, reason))
+            return int(cur.lastrowid)
+
+    def list_sync_status_logs(self, task_id: Optional[int] = None) -> list[dict]:
+        with self.db.transaction() as c:
+            if task_id is None:
+                rows = c.execute("SELECT * FROM sync_status_logs ORDER BY id").fetchall()
+            else:
+                rows = c.execute("SELECT * FROM sync_status_logs WHERE task_id=? ORDER BY id", (task_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def apply_external_status(self, task_id: int, new_status: str, external_status: str,
+                              reason: str = "", source: str = "api",
+                              external_task_id: Optional[str] = None,
+                              allowed_from: tuple = ("pending", "retry_wait", "paused", "stopped")) -> bool:
+        """外部状态映射的条件落库（单事务）：仅当任务当前状态在 allowed_from 内
+        才更新本地状态与 external_status，并同事务写状态变化日志。
+        sending/needs_review/终态任务不在默认允许集内——不打断在途发送保护。
+        返回是否实际变更。"""
+        with self.db.transaction() as c:
+            row = c.execute("SELECT status, external_status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if row is None:
+                return False
+            from_status = row["status"]
+            if from_status not in allowed_from:
+                # 不允许变更（如 sending）：仍记录一条日志说明原因，不改任务状态
+                c.execute("""INSERT INTO sync_status_logs(task_id,external_task_id,source,external_status,
+                        from_status,to_status,reason) VALUES(?,?,?,?,?,?,?)""",
+                    (task_id, external_task_id, source, external_status, from_status, from_status, reason))
+                return False
+            cur = c.execute("""UPDATE tasks SET status=?, external_status=?, sync_error=NULL,
+                    updated_at=CURRENT_TIMESTAMP WHERE id=? AND status=?""",
+                (new_status, external_status, task_id, from_status))
+            if cur.rowcount == 0:
+                return False
+            c.execute("""INSERT INTO sync_status_logs(task_id,external_task_id,source,external_status,
+                    from_status,to_status,reason) VALUES(?,?,?,?,?,?,?)""",
+                (task_id, external_task_id, source, external_status, from_status, new_status, reason))
+            return True
