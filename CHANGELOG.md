@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## 0.1.8 开发测试版（2026-12-22）——TP-API-001 外部平台模拟 API 系统与真实接口适配架构
+
+基线：TP-UI-002 收口 HEAD `b250bcf28ac5cc3345300d0b0a16fd178fece5be`（feature/TP-UI-002-service-integration，**尚未通过审核、未合并 develop**）。新分支 `feature/TP-API-001-mock-platform-api` 增量开发，未推倒重写。**本轮零数据库迁移（沿用 v6）**：api_mode/incremental_cursor 存既有 api_config JSON 键（默认值补播幂等）。核心验收原则达成：模拟平台为独立 HTTP 服务（独立 SQLite），TaskPilot 经 urllib 真实 HTTP 请求通信（鉴权/分页/增量），**不直接调用 Mock 数组、不读取模拟服务内部数据库**。单节点 wxid 规则与发送安全机制零回退；旧 337 项测试零删除/跳过/放宽（仅 1 处窗口标题版本断言书面豁免）。全量 **394 项 OK（148.538s）**＝337 基线 + 57 真实 HTTP 专项。**hnwb.net OpenAPI 文档实测不可获取，未猜测真实接口，已正式请求提供 openapi.json。完成后仅推送功能分支，不合并 PR，待审核。**
+
+### 新增
+- **feat(mock-platform)**（完整 ID 见 TASKPILOT_PROJECT_STATE.md「TP-API-001 轮」节，提交后回填）：独立模拟平台 HTTP 服务 mock_platform/（仅标准库 ThreadingHTTPServer，可 `python -m mock_platform --port 8765` 单独启动）：X-API-Key 鉴权（hmac 比较，/health 免鉴权）、GET/POST/PUT/DELETE、JSON 统一错误响应、分页（page/page_size）、增量（updated_since 严格大于）、任务详情/新增（重复 409）/修改/暂停/恢复/停止/取消/软删除（模拟专用）、11 种故障注入（401/403/404/429/500/503/超时/坏JSON/缺字段/分页不完整/增量重复，次数限定自动复位）、fixtures 重置；26 条虚构任务（MOCK-API-001..026）覆盖任务书十三类场景；时间统一 canonical_iso（+0800）防混合格式游标误判。
+- **feat(sync)**（同上回填）：HttpMockApiAdapter（urllib 真实请求；分页聚合 page_size=10 上限 1000 页；增量游标；错误映射 401/403→AUTH、其余 HTTPError→SERVER、超时/不可达→NETWORK、坏JSON→FORMAT；ISO 时区→本地 naive；ExternalTask 十字段统一转换；单条坏记录不丢批）；RealApiAdapter 占位（fetch_tasks 抛 NotImplementedError，未猜测真实接口）；repository.apply_external_content_update（白名单四字段单事务条件 UPDATE+状态日志，allowed_from 保护）；同步引擎增量分支（拉取成功即推进游标，单条坏数据不阻塞；整批失败或节点未配置/修改中保留旧游标防漏拉）+_apply_content_change（updated_at 推进+内容差异才更新；wxid 变更不更新归属、不匹配置 paused；sending/needs_review/终态只记日志）+统计新增 updated 键；ApiConfigService 增 api_mode/incremental_cursor/set_api_mode（real 拒绝）/test_mock_connection（真实 HTTP /health，文案不含"连接成功"），旧 test_connection 一字未动；migrations API_CONFIG_DEFAULT 补两键（零 DDL）。
+- **feat(ui)**（同上回填）：APP_VERSION 0.1.8；API 模式下拉（模拟可选/真实禁用+说明）；模拟模式常驻醒目横幅"当前连接的是 TaskPilot 本地模拟平台，不是真实业务平台"；测试连接按模式分流；统计行加"变更 X"；MainWindow 按配置自动装配 HttpMockApiAdapter（签名变化重建，后台线程不重建）；Key 掩码与明文警示原样保留。
+- **test(api)**（同上回填）：tests/test_mock_platform_api.py 57 项（9 类，全部真实 HTTP：启动鉴权6/分页2/增量5/CRUD6/节点字段4/去重变更7/故障注入13/模式连接8/UI同步6）；test_ui_framework 标题断言 0.1.8 适配（唯一书面豁免）。
+
+### 测试记录（真实执行）
+- `python -m compileall -q taskpilot tests mock_platform main.py` → 通过。
+- 专项 `python -X utf8 -m unittest tests.test_mock_platform_api -v`（offscreen）→ **Ran 57 tests in 61.201s OK**。
+- 全量 `python -X utf8 -m unittest discover -s tests -v`（offscreen）→ **Ran 394 tests in 148.538s OK**（core27/reliability37/stability17/gui20/node_rule44/send_safety54/api_sync74/ui_framework30/ui_integration34/mock_platform_api57）。
+- windows 真实平台冒烟 **SMOKE_OK pages=13**（真实 HTTP 手动同步 21 条入库/外部暂停 MOCK-API-001→paused 同步落库/故障注入 500 错误提示且 21 条任务保留/最大化还原/缩放 1280→1060/安全关闭）；13 张截图 docs/ui_screenshots_0.1.8/。
+- 测试过程问题如实记录（修实现不放宽测试）：MockDataStore 普通 Lock 重入死锁→RLock；bad_json/timeout 响应后挂起→close_connection；fixtures "+08:00" 与服务端 "+0800" 混存致游标等值误判→canonical_iso 规范化。详见测试报告第四节。
+
+### 新增文档
+- docs/API接口说明_模拟平台_TP-API-001.md、API字段映射说明_TP-API-001.md、模拟任务数据说明_TP-API-001.md、数据库兼容说明_TP-API-001.md、测试报告_TP-API-001.md（§12 十八项对照+五类标注）、测试日志_TP-API-001.md（394 项逐条全文）、新增测试日志_TP-API-001.md（57 项全文）、冒烟日志_TP-API-001.md、文件修改清单_TP-API-001.md、新增功能说明_TP-API-001.md（含启动操作+模拟真实对照表）、已知问题与下一步建议_TP-API-001.md（含 hnwb 查证结论+12 项缺失文档清单）、交付报告_TP-API-001.md；原始 .log 三件随 ZIP 交付（.gitignore 排除 *.log）。
+
+### 如实记录的限制
+- 全部同步/状态/异常验证为**模拟环境**（本地模拟平台，真实 HTTP 通信），不是真实业务平台；模拟接口全部标注"模拟专用"，不得据此宣称真实平台支持。
+- **发送安全问题与 API Key 明文存储继续保留在待处理问题清单，未标记已解决**；端到端 exactly-once 未实现。
+- hnwb.net OpenAPI 不可获取（实测为"怀宁微帮"招聘门户，openapi.json 被 SPA 兜底返回首页 HTML）；真实模式禁用，RealApiAdapter 仅占位；已正式请求提供 openapi.json。
+- 增量-only 的删除盲区：外部软删除不自动取消本地已导入任务（真实删除语义待文档，保守保留本地状态）。
+
+### 删除
+- 无文件删除、无测试删除/跳过/放宽（除 1 处版本断言书面豁免）。
+
 ## 0.1.7 开发测试版（2026-12-22）——TP-UI-002 业务页面与 SQLite 数据服务集成
 
 基线：TP-UI-001 收口 HEAD `1ece6a7ac2fef5e27a5dbd05b2a2e74fd06b1baa`（feature/TP-016-api-sync-foundation，**尚未通过审核、未合并 develop**）。新分支 `feature/TP-UI-002-service-integration` 增量开发，未推倒重写。**本轮零数据库迁移（沿用 v6）**：群配置操作记录与九键同步统计均存既有 app_settings JSON 键内，旧库直接兼容。单节点 wxid 规则与发送安全机制零回退；旧 303 项测试零删除/跳过/放宽（仅 1 处窗口标题版本断言书面豁免）。全量 **337 项 OK（87.260s）**＝303 基线 + 34 集成专项。**完成后仅推送功能分支，不合并 PR，待审核。**

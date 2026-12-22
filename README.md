@@ -1,8 +1,8 @@
-# TaskPilot 开发测试版 0.1.7
+# TaskPilot 开发测试版 0.1.8
 
-TaskPilot 是 Windows 桌面企业微信任务发送工具的开发测试版。本版本在 0.1.6（TP-016+TP-UI-001）基础上进行 **TP-UI-002：业务页面与 SQLite 数据服务集成**——把正式版 UI 框架与业务服务真正打通（界面→业务服务→SQLite→界面刷新）：工作台六卡片真实统计（新增任务总数）、任务管理按标题/外部编号搜索+详情含创建时间、同步页七项统计完整展示并持久化+防重复点击、群配置映射增改删（删除二次确认）+操作记录留痕、发送记录外部编号双来源查询+任务详情入口、人工核验防重复且不绕过存活守卫、节点变更记录展示、统一异常提示。**本轮零数据库迁移（沿用 v6）**；单节点 wxid 规则与 0.1.5/0.1.5.1 发送安全机制（统一授权/租约/心跳/fencing/needs_review 核验/存活守卫）**零回退**。**没有真实 API 文档：同步仍为 MockTaskAdapter 模拟数据验证，不发起真实请求；企业微信发送仍为模拟功能，界面全部明确标注。**
+TaskPilot 是 Windows 桌面企业微信任务发送工具的开发测试版。本版本在 0.1.7（TP-UI-002）基础上进行 **TP-API-001：外部平台模拟 API 系统与真实接口适配架构**——新增可独立运行的本地模拟平台 HTTP 服务（`mock_platform/`，仅标准库：API Key 鉴权/分页/增量/任务 CRUD 与状态操作/健康检查/11 种故障注入），TaskPilot 经 **HttpMockApiAdapter 真实 HTTP 请求**完成任务获取、增量同步（游标持久化、成功才推进）、任务变更检测（updated 统计、sending/终态保护）、状态同步与异常处理；同步页新增 API 模式切换（真实模式禁用）与模拟平台常驻横幅；RealApiAdapter 占位待 openapi.json。**本轮零数据库迁移（沿用 v6，api_mode/incremental_cursor 存 api_config JSON）**；单节点 wxid 规则与发送安全机制**零回退**。**hnwb.net OpenAPI 文档实测不可获取（招聘门户首页兜底），未猜测任何真实接口；全部同步验证为本地模拟平台（真实 HTTP 通信），不是真实业务平台；企业微信发送仍为模拟功能，界面全部明确标注。**
 
-> 本版本为开发测试版。基线 0.1.6（TP-016+TP-UI-001）**尚未通过审核、未合并 develop**，本版本基于该功能分支创建 `feature/TP-UI-002-service-integration` 继续开发。全量 **337 项测试通过**（303 基线 + TP-UI-002 集成专项 34 项）。**待审核，不认定为正式通过版本，不得提前合并**。
+> 本版本为开发测试版。基线 0.1.7（TP-UI-002）**尚未通过审核、未合并 develop**，本版本基于该功能分支创建 `feature/TP-API-001-mock-platform-api` 继续开发。全量 **394 项测试通过**（337 基线 + TP-API-001 真实 HTTP 专项 57 项）。**待审核，不认定为正式通过版本，不得提前合并**。
 > **TP-UI-001（同版本增量）**：统一主窗口框架（左侧导航+顶部状态栏+十业务页面+系统托盘+统一主题），首页统计来自真实 SQLite，未实现功能明确标注"未接入/模拟/开发测试状态"。界面基准见 `docs/UI设计规范_TP-UI-001.md`，后续版本必须沿用。
 > API Key 当前本地明文保存，**加密存储尚未实现**（Windows 凭据方案仅预留），请勿在共用电脑填写真实密钥。
 > 最终原则：先把同步链路建设正确，再接入真实平台；宁可让不确定的任务等待人工核验，也不为了自动化而冒险重复发送企业微信消息。
@@ -69,6 +69,15 @@ python -m unittest discover -s tests -v
 9. **零迁移**：SCHEMA_VERSION 保持 6，无 DDL；操作记录与九键统计均存既有 app_settings JSON 键内，旧库直接兼容（v5→v6 升级界面可见历史专项验证）。
 10. **测试**：新增 tests/test_ui_integration_tp002.py **34 项**；旧 303 项零删除/跳过/放宽（仅 1 处标题版本断言书面豁免）；全量 **337 项 OK（87.260s）**；windows 真实平台冒烟 SMOKE_OK+11 张截图（docs/ui_screenshots_0.1.7/）。详见 docs/测试报告_TP-UI-002.md、docs/新增功能说明_TP-UI-002.md。
 
+## TP-API-001 改动摘要（0.1.8，外部平台模拟 API 系统与真实接口适配架构）
+1. **独立模拟平台服务**（mock_platform/，仅标准库，可 `python -m mock_platform --port 8765` 单独启动）：X-API-Key 鉴权（hmac 比较，/health 免鉴权）、GET/POST/PUT/DELETE、JSON 统一错误响应、分页（page/page_size）、增量（updated_since 严格大于）、任务详情/新增（重复 409）/修改/暂停/恢复/停止/取消/软删除（模拟专用）、11 种故障注入（401/403/404/429/500/503/超时/坏JSON/缺字段/分页不完整/增量重复，次数限定自动复位）、fixtures 重置；26 条虚构任务覆盖任务书十三类场景；独立 SQLite 与业务库分离。
+2. **真实 HTTP 适配器**（taskpilot/adapters/mock_api_adapter.py）：urllib 真实请求；分页聚合+增量游标；错误映射 401/403→AUTH、其余 HTTPError→SERVER、超时/不可达→NETWORK、坏JSON→FORMAT；ISO 时区→本地 naive；ExternalTask 十字段统一转换；单条坏记录不丢批。**TaskPilot 不读取模拟服务内部数据库。**
+3. **真实适配器占位**（real_api_adapter.py）：fetch_tasks 抛 NotImplementedError；UI 真实模式禁用；set_api_mode("real") 拒绝。**hnwb OpenAPI 不可获取，未猜测真实接口；已正式请求提供 openapi.json（缺失文档清单 12 项见已知问题文档）。**
+4. **同步引擎增强**：增量游标存 api_config.incremental_cursor（拉取成功即推进，单条坏数据不阻塞；整批失败或节点未配置/修改中保留旧游标防漏拉；清空配置清游标）；任务变更检测（updated_at 推进+内容差异→白名单四字段单事务更新，sending/needs_review/终态只记日志）；wxid 变更不更新归属、不匹配置 paused；统计新增"变更（updated）"键；旧 MockTaskAdapter 路径行为不变。
+5. **API 配置页**：API 模式下拉（模拟可选/真实禁用）；常驻横幅"当前连接的是 TaskPilot 本地模拟平台，不是真实业务平台"；测试连接分流（模拟+配置齐→真实 HTTP /health，文案不含"连接成功"）；统计行加"变更 X"；Key 掩码与明文警示保留。
+6. **零数据库迁移**：SCHEMA_VERSION 保持 6；api_mode/incremental_cursor 存既有 api_config JSON（默认值补播幂等）。
+7. **测试**：新增 tests/test_mock_platform_api.py **57 项**（9 类，全部真实 HTTP）；旧 337 项零删除/跳过/放宽（仅 1 处标题版本断言书面豁免）；全量 **394 项 OK（148.538s）**；windows 真实平台冒烟 SMOKE_OK+13 张截图（docs/ui_screenshots_0.1.8/，含真实 HTTP 同步 21 条入库/外部暂停同步/故障 500 提示）。详见 docs/测试报告_TP-API-001.md、docs/API接口说明_模拟平台_TP-API-001.md。
+
 ## 节点 wxid 配置（0.1.4 规则保留）
 - **一台电脑只有一个节点 wxid**，持久化在 `app_settings` 键 `node_config`（JSON：wxid/state/configured_at/version），重启后仍然有效。
 - 入口：主界面"**节点配置**"按钮；没有新增第二个节点的按钮。
@@ -96,7 +105,8 @@ python -m unittest discover -s tests -v
 | 失败重试 | 已实现 | retry_wait+线性退避；总执行=1+max_retries（不含首次）；与 needs_review 明确区分 |
 | 执行中任务保护 | 已实现 | sending 禁止编辑/删除；节点变更不改写 sending |
 | 后台执行 | 已实现 | QThread+worker；停止标志+超时保护+重试收尾，不 terminate |
-| API 同步 | 同步基础模块已实现（模拟数据验证） | 配置/七项统计/去重/自动同步/互斥/安全停止全链路经 MockTaskAdapter 验证；**未接入真实业务平台，无真实 API 请求** |
+| API 同步 | 已实现（本地模拟平台，真实 HTTP 验证） | 0.1.8 起配置模拟平台地址+Key 后经 HttpMockApiAdapter 真实 HTTP 请求（分页/增量/变更/状态/异常）；未配置时回退内置 MockTaskAdapter 示例；**未接入真实业务平台（hnwb 文档不可获取），真实适配器占位** |
+| 模拟平台服务 | 已实现（模拟专用） | mock_platform/ 独立 HTTP 服务（鉴权/分页/增量/CRUD/状态/故障注入），可单独启动；接口全部为模拟约定，非真实平台接口 |
 | 外部平台 API 配置 | 已实现（本地） | 地址校验/Key 掩码/持久化/测试连接明确提示未配置真实接口；**Key 加密存储未实现（明文保存）** |
 | API 任务群配置 | 已实现（配置级） | 默认群名/启停/原始群名保留；映射管理界面预留，无规则不自动等同企微群名 |
 | 外部状态映射 | 框架已实现 | 五态映射+未知状态保守处理+sending 遵守发送保护；真实状态字段待 API 文档 |
@@ -130,7 +140,7 @@ sending 期间：禁止编辑、禁止删除（数据层+UI 双保护）
 - **隔离令牌**：键 `fence:<任务ID>`（复审 P0-2；接管时轮换使旧执行者失效），由授权服务管理，请勿手改。
 - **心跳间隔**：代码参数 heartbeat_interval，默认 5 秒（发送期间 daemon 线程续租）；须显著小于认领超时阈值。
 - 同步间隔：键 `sync_interval_seconds`，默认 30 秒（5–3600）；界面"同步设置"与"外部平台配置"均可改。
-- **外部平台 API 配置**（0.1.6）：键 `api_config`（JSON：base_url/api_key/auto_sync_enabled/connection_state/last_sync_at/last_sync_result/last_sync_error），由 ApiConfigService 统一管理，请勿手改。**api_key 当前明文保存（加密未实现）**；日志与界面一律掩码。connection_state 只有 unconfigured/mock_only，无真实接口资料不得伪造 connected。
+- **外部平台 API 配置**（0.1.6；0.1.8 扩展）：键 `api_config`（JSON：base_url/api_key/auto_sync_enabled/connection_state/last_sync_at/last_sync_result/last_sync_error，**0.1.8 新增 api_mode（"mock"默认/"real"禁用）与 incremental_cursor（增量游标，成功同步才推进，清空配置重置）**），由 ApiConfigService 统一管理，请勿手改。**api_key 当前明文保存（加密未实现）**；日志与界面一律掩码。connection_state 只有 unconfigured/mock_only，无真实接口资料不得伪造 connected。
 - **API 任务群配置**（0.1.6）：键 `api_task_group_config`（JSON：enabled/default_group_name/mapping_ready/mappings），由 TaskGroupService 管理；mappings 为后续群名映射预留，当前无规则时外部群名不自动等同企微群名。
 - **界面设置**（TP-UI-001）：键 `ui_settings`（JSON：minimize_to_tray/close_action），默认 `{"minimize_to_tray": true, "close_action": "exit"}`；close_action 可选 ask（关闭时三选弹窗）/exit（直接安全退出）/tray（最小化到托盘）。读取带默认值回退，无需迁移。
 - 最大重试次数：键 `max_retries`，默认 3（0–10）。**重试次数不含首次执行；总执行 = 1 + max_retries**。库中无该键按 0 处理。
@@ -157,9 +167,9 @@ sending 期间：禁止编辑、禁止删除（数据层+UI 双保护）
 - **关闭程序时后台任务没跑完怎么办？** 窗口保持不销毁，定时重试收尾（最多 3 次），绝不强杀线程。
 
 ## 安全与使用提醒
-- 0.1.6 是开发测试版，不适用于生产环境。
+- 0.1.8 是开发测试版，不适用于生产环境。
 - **API Key 明文保存（加密存储未实现）**：请勿在共用电脑填写真实密钥；Key 不会进入日志、异常输出、界面明文与 Git。
-- **同步为模拟数据验证**：未获得真实 API 文档，未接入任何真实平台；"测试连接"不会发起真实请求。
+- **同步为本地模拟平台验证（真实 HTTP 通信）**：未获得真实 API 文档（hnwb.net OpenAPI 不可获取），未接入任何真实业务平台；模拟模式"测试连接"对本地模拟平台发起真实 HTTP /health 探测，旧"测试连接"（未配置模拟平台时）仍明确提示尚未配置真实接口，不伪造成功。
 - **端到端 exactly-once 未实现**：本地幂等基础+needs_review 兜底；接入真实发送前必须实现平台侧幂等确认（IdempotentSenderAdapter 接口已预留）。
 - 真实企微自动化需另行设计、授权并在测试环境验证；本版本不包含该能力。
 - 授权模块只是接口骨架，不能作为软件授权或防破解措施。
@@ -182,4 +192,5 @@ sending 期间：禁止编辑、禁止删除（数据层+UI 双保护）
 - `docs/ui_screenshots_0.1.6/`：UI 页面截图 11 张（windows 真实平台采集）
 - `docs/数据库迁移与状态机说明.md`：状态机 + 迁移方案（文末 0.1.3 / 0.1.4 / 0.1.5 / 0.1.5.1 / 0.1.6 修订节）
 - `docs/线程生命周期管理说明_0.1.3.md`：后台线程方案（沿用未改）
-- 0.1.2 / 0.1.3 / 0.1.4 / 0.1.5 / 0.1.5.1 历史文档原样保留供追溯
+- **0.1.8（TP-API-001）**：`docs/交付报告_TP-API-001.md`、`docs/API接口说明_模拟平台_TP-API-001.md`、`docs/API字段映射说明_TP-API-001.md`、`docs/模拟任务数据说明_TP-API-001.md`、`docs/数据库兼容说明_TP-API-001.md`（零迁移）、`docs/测试报告_TP-API-001.md`（394 项+57 项+五类标注+§12 十八项对照）、`docs/测试日志_TP-API-001.md`、`docs/新增测试日志_TP-API-001.md`、`docs/冒烟日志_TP-API-001.md`、`docs/新增功能说明_TP-API-001.md`（含启动操作+模拟真实对照表）、`docs/已知问题与下一步建议_TP-API-001.md`（含 hnwb 查证结论+缺失文档清单）、`docs/文件修改清单_TP-API-001.md`、`docs/ui_screenshots_0.1.8/`（13 张）
+- 0.1.2 / 0.1.3 / 0.1.4 / 0.1.5 / 0.1.5.1 / 0.1.6 / 0.1.7 历史文档原样保留供追溯

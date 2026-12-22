@@ -1,11 +1,11 @@
 # TaskPilot 项目状态
-- 当前版本：0.1.7 开发测试版（**TP-UI-002 业务页面与 SQLite 数据服务集成**完成，**待审核，未认定正式通过，不得提前合并**）
-- 基线：TP-UI-001 收口 HEAD 1ece6a7ac2fef5e27a5dbd05b2a2e74fd06b1baa（feature/TP-016-api-sync-foundation，**尚未通过审核、未合并 develop**）；新分支 feature/TP-UI-002-service-integration 基于该 HEAD 创建
-- 主题：UI 框架与业务服务/SQLite 打通（界面→服务→数据库→刷新；增量开发，未推倒重写，未删既有功能，**本轮零数据库迁移**，发送安全机制与单节点规则零回退）
+- 当前版本：0.1.8 开发测试版（**TP-API-001 外部平台模拟 API 系统与真实接口适配架构**完成，**待审核，未认定正式通过，不得提前合并**）
+- 基线：TP-UI-002 收口 HEAD b250bcf28ac5cc3345300d0b0a16fd178fece5be（feature/TP-UI-002-service-integration，**尚未通过审核、未合并 develop**）；新分支 feature/TP-API-001-mock-platform-api 基于该 HEAD 创建
+- 主题：独立模拟平台 HTTP 服务 + 真实 HTTP 适配器 + 增量同步/变更检测/故障处理（模拟平台数据库→HTTP API→Adapter→SyncService→SQLite→UI；增量开发，未推倒重写，未删既有功能，**本轮零数据库迁移**，发送安全机制与单节点规则零回退；hnwb OpenAPI 不可获取，未猜测真实接口，已请求 openapi.json）
 - Python：3.11+（本轮测试实际执行环境 Python 3.14.6）
 - UI：PySide6_Essentials 6.12.1 + shiboken6 6.12.1（技术栈未变）
 - 数据库：SQLite，结构版本 **6**（v3→v4→v5→v6 只增不改不删；v0 旧库逐级自动迁移，数据零丢失；v6 为 TP-016 外部任务快照/状态日志表+tasks 外部字段+两配置键）
-- API 接口版本：**待外部平台正式 API 文档**（未获得文档，不猜测接口；同步全链路经 MockTaskAdapter 模拟数据验证，无真实请求）
+- API 接口版本：**待外部平台正式 API 文档**（hnwb.net OpenAPI 实测不可获取，不猜测接口；0.1.8 起同步全链路经**本地模拟平台真实 HTTP 请求**验证——独立服务+X-API-Key 鉴权+分页+增量，非内部 Mock 数组；真实平台仍无请求，RealApiAdapter 仅占位、真实模式禁用）
 
 ## 本轮实现（0.1.5，对应任务书 P0×4 + P1×2）
 1. **P0 统一发送授权（节点变更与发送竞态）**：新增 `services/send_authorization.py`。authorize 单事务：修改锁检查→节点快照（wxid+version）→精确匹配→唯一执行记录→发送租约；mark_sending→send→finalize 同事务联动执行记录终态+租约释放+日志；finalize 凭据失效 release_abandoned 兜底。节点修改三段式（抢锁→wait_leases_drained 默认10s→超时 abort_inflight_to_review→条件 UPDATE 写新配置 version+1+清扫+删锁，异常 finally 删锁）。修改期间 authorize 拒绝新发送；configure/confirm_pending 受锁与版本保护。**0.1.4 GuardedSender 残余竞态已消除**（7 项并发专项测试：在途安全完成/超时转核验/修改期间禁发/并发修改互斥/异常释锁回滚/旧节点任务不得在新节点执行/历史日志零改动）。
@@ -56,6 +56,17 @@
 5. **待处理问题延续**：发送安全（模拟发送无法物理确认执行者停止，exactly-once 未实现）与 API Key 明文存储**继续保留清单，未标记已解决**。
 6. **设计边界**：本地毫秒级短查询 GUI 线程同步执行；耗时同步/调度 QThread 后台+队列信号回 GUI+关闭限时收尾（沿用 TP-UI-001 基线，未做破坏性异步重构）。
 
+## TP-API-001 轮（0.1.8，2026-12-22）
+1. **独立模拟平台 HTTP 服务**（mock_platform/，仅标准库 ThreadingHTTPServer，独立 SQLite，可 `python -m mock_platform --port 8765` 单独启动）：X-API-Key 鉴权（hmac，/health 免鉴权）、GET/POST/PUT/DELETE、JSON 统一错误响应、分页、增量（updated_since 严格大于）、任务 CRUD+暂停/恢复/停止/取消+软删除（模拟专用）、11 种故障注入（次数限定自动复位）、fixtures 重置；26 条虚构任务覆盖十三类场景；canonical_iso 统一 +0800 时间格式。提交：feat(mock-platform)（完整 ID 提交后回填，见 Git 节）。
+2. **真实 HTTP 适配器**：HttpMockApiAdapter（urllib 真实请求、分页聚合、增量游标、错误映射 AUTH/SERVER/NETWORK/FORMAT、ISO 时区→本地 naive、十字段统一转换、单条坏记录不丢批）；RealApiAdapter 占位（NotImplementedError，未猜测真实接口）。**TaskPilot 不读取模拟服务内部数据库、不直接调用 Mock 数组**（核心验收原则）。提交：feat(sync)。
+3. **同步引擎增强**：增量游标存 api_config.incremental_cursor（拉取成功即推进，单条坏数据不阻塞；整批失败或节点未配置/修改中保留旧游标防漏拉；清空配置清游标）；_apply_content_change 变更检测（updated_at 推进+内容差异→repository.apply_external_content_update 白名单四字段单事务更新，sending/needs_review/终态只记日志）；wxid 变更不更新归属、不匹配置 paused；统计新增 updated 键；旧 MockTaskAdapter 路径行为零变化。
+4. **API 配置页与装配**：APP_VERSION 0.1.8；API 模式下拉（模拟可选/真实禁用）；常驻横幅"当前连接的是 TaskPilot 本地模拟平台，不是真实业务平台"；test_mock_connection 真实 HTTP /health（文案不含"连接成功"，旧 test_connection 一字未动）；统计行加"变更 X"；MainWindow 按配置自动装配 HTTP 适配器（签名变化重建）。提交：feat(ui)。
+5. **零数据库迁移**：SCHEMA_VERSION 保持 6；api_mode/incremental_cursor 存既有 api_config JSON（API_CONFIG_DEFAULT 补播幂等）。
+6. **测试**：tests/test_mock_platform_api.py 57 项（9 类全部真实 HTTP）；旧 337 项零删除/跳过/放宽（仅 test_ui_framework:355 标题版本断言书面豁免）；全量 **394 项 OK（148.538s）**；windows 冒烟 SMOKE_OK pages=13（真实 HTTP 同步 21 条/外部暂停同步/故障 500 提示/缩放/安全关闭），截图 docs/ui_screenshots_0.1.8/。提交：test(api)。过程问题如实记录（RLock 死锁/close_connection 挂起/canonical_iso 混合格式，均修实现不放宽测试）。
+7. **hnwb OpenAPI 查证**：https://hnwb.net 为"怀宁微帮"招聘门户，openapi.json 被 SPA 兜底返回首页 HTML→**文档不可获取**；未猜测接口；正式请求提供 openapi.json；12 项缺失文档清单见 docs/已知问题与下一步建议_TP-API-001.md。
+8. **待处理问题延续**：发送安全与 API Key 明文存储**继续保留清单，未标记已解决**；exactly-once 未实现；增量-only 删除盲区（外部软删除不自动取消本地任务，保守保留）。
+9. **文档收口**：docs/ 十二份新文档+三日志 md+13 张截图；README/CHANGELOG 升 0.1.8。提交：docs(api)（完整 ID 提交后回填）。
+
 ## 已真实实现（0.1.2/0.1.3/0.1.4 建立，本轮全部保留）
 - 原子认领（条件 UPDATE+SQLite 写锁）+claimed_at 凭据；终态与日志同事务；finalize 凭据校验
 - 失败重试：retry_wait、线性退避 n×60s、max_retries 不含首次（总执行=1+n）、不可重试直接终态
@@ -68,7 +79,7 @@
 
 ## 模拟实现（明确标注）
 - 企业微信发送：MockWeComSender（GuardedSender 守卫+发送授权租约）——不操作真实企业微信
-- 任务同步：MockTaskAdapter——不连接任何外部平台；0.1.6 同步全链路（配置/自动同步/状态映射/展示）均由模拟数据验证，**无真实 API 请求**
+- 任务同步：0.1.8 起为**本地模拟平台（mock_platform/）真实 HTTP 通信**——独立服务进程、真实网络端口、X-API-Key 鉴权、分页/增量/故障注入，全部标注"模拟专用"，**不是真实业务平台**；未配置模拟平台时回退旧 MockTaskAdapter（内置示例，不连接任何外部平台）；真实平台 API 仍无请求（RealApiAdapter 占位、真实模式禁用）
 
 ## 占位功能
 - 一机一码授权、离线 7 天、防时间回拨（LicenseService 接口骨架，本轮未改授权规则）
@@ -96,7 +107,8 @@
 - 关闭超时重试达上限后窗口保持并警告（保护性设计）；调度由 GUI 定时器触发，关闭即停；多实例防重限同一数据库文件
 
 ## 测试状态（真实执行）
-- 全量（TP-UI-001 轮，最新）：**303 项全部通过（0 失败/0 错误/0 跳过，69.286s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74 + ui_framework30；日志 docs/测试日志_TP-UI-001.md、报告 docs/测试报告_TP-UI-001.md（五类标注+§9 验收对照）；windows 冒烟+11 张截图
+- 全量（TP-API-001 轮，最新）：**394 项全部通过（0 失败/0 错误/0 跳过，148.538s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74 + ui_framework30 + ui_integration34 + mock_platform_api57；专项 57 项 OK（61.201s，全部真实 HTTP）；compileall 含 mock_platform 通过；windows 冒烟 SMOKE_OK pages=13+13 张截图；日志 docs/测试日志_TP-API-001.md（394 全文）、新增测试日志_TP-API-001.md（57 全文）、冒烟日志_TP-API-001.md、报告 docs/测试报告_TP-API-001.md（§12 十八项对照+五类标注）；旧测试唯一书面豁免 test_ui_framework:355 标题版本断言
+- 全量（TP-UI-001 轮）：**303 项全部通过（0 失败/0 错误/0 跳过，69.286s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74 + ui_framework30；日志 docs/测试日志_TP-UI-001.md、报告 docs/测试报告_TP-UI-001.md（五类标注+§9 验收对照）；windows 冒烟+11 张截图
 - 全量（TP-016 轮）：**273 项全部通过（54.958s）**；日志 docs/测试日志_0.1.6.md、报告 docs/测试报告_0.1.6.md（五类标注）
 - 专项（TP-016）：74 项 OK（11.729s）；compileall 通过；windows 原生冒烟通过（标题 0.1.6、主表 12 列、两对话框、安全关闭）
 - 历史轮次：FIX01 199 项（38.490s）、复审 192 项、首轮 182 项日志均完整保留（docs/测试日志_0.1.5*.md）
@@ -105,7 +117,15 @@
 - 详见 `docs/测试报告_0.1.6.md` 与 `docs/测试日志_0.1.6.md`
 
 ## Git（分支与完整 Commit ID）
-- **当前分支：feature/TP-016-api-sync-foundation**（基于 feature/TP-015-send-safety HEAD=9b0095487477fdea1b084e17da86203a38b9751e；main/develop=6a2b38f 未经审核不动；v0.1.4 标签完好）
+- **当前分支：feature/TP-API-001-mock-platform-api**（基于 feature/TP-UI-002-service-integration HEAD=b250bcf28ac5cc3345300d0b0a16fd178fece5be；main/develop=6a2b38f26af179822875f8852060b91d252512b2 未经审核不动；v0.1.4 标签完好；不强制推送、不合并 PR、不打 Tag）
+- TP-API-001 轮新增提交（按模块，完整 ID 提交后回填）：
+  - feat(mock-platform): 独立模拟平台HTTP服务（鉴权/分页/增量/CRUD/故障注入/fixtures）——待回填
+  - feat(sync): HTTP适配器+增量游标+变更检测+内容更新白名单+模拟连接测试——待回填
+  - feat(ui): API模式切换+模拟横幅+HTTP适配器装配+版本0.1.8——待回填
+  - test(api): 真实HTTP专项57项+标题断言书面豁免——待回填
+  - docs(api): TP-API-001 交付文档+截图+README/CHANGELOG/STATE——待回填
+  - 最终 HEAD 以远程分支 feature/TP-API-001-mock-platform-api 最新提交为准（回填提交后更新）
+- 历史分支：feature/TP-016-api-sync-foundation（基于 feature/TP-015-send-safety HEAD=9b0095487477fdea1b084e17da86203a38b9751e）；feature/TP-UI-002-service-integration（收口 b250bcf）
 - TP-016 轮新增提交：
   - 6010b532c56d00a9fe7710154182bb160b0f5fc7 feat(sync): v6迁移+外部任务标准对象+API配置服务
   - e49eed3e3a3e7e038ae8931bd587ff0ce3851466 feat(task-group): API任务群配置服务
