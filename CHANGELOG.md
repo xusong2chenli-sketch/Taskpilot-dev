@@ -1,5 +1,51 @@
 # CHANGELOG
 
+## 0.1.5 开发测试版（2026-12-22）——发送安全与可靠性加固
+
+基线：0.1.4（基准 Commit 416a998b98e615aae3d445cf7daaac724c08a5e4）。分支 `feature/TP-015-send-safety`，增量开发，未推倒重写、未换技术栈（Python/PySide6/SQLite）、未删既有功能与历史数据、未改授权规则。**数据库 v3→v4（只增不改不删）**。182 项测试全部通过（旧 145 项全保留，其中 4 处与 needs_review 新语义根本矛盾的断言按书面豁免改写；新增 37 项）。**待 ChatGPT 第五次审核，未认定正式通过版本。** 最终原则：宁可让不确定任务等待人工核验，也不冒险重复发送。
+
+### 新增（P0）
+- **统一发送授权服务**（`taskpilot/services/send_authorization.py` 新建）：authorize 单事务（修改锁检查→节点快照 wxid+version→精确匹配→唯一执行记录→发送租约）；mark_sending；release_abandoned/release_task_inflight；wait_leases_drained（默认 10 秒）；abort_inflight_to_review；cleanup_stale_lock。消除 0.1.4 GuardedSender 校验后节点恰变更的残余竞态。
+- **v4 迁移与幂等基础**（`database.py`/`migrations.py`）：tasks.review_reason、send_logs.execution_id/external_task_id 三列；send_executions（UNIQUE(task_id,attempt)+在途部分唯一索引，idempotency_key=external_task_id#attempt，节点快照）、send_leases（released_at IS NULL=活跃）、review_logs 三表；node_config 补 version；external_task_id 仅回填空值；v0/v3 旧库零丢失、幂等可重跑、故障注入全回滚。
+- **needs_review 状态与人工核验服务**（`taskpilot/services/review_service.py` 新建）：超时恢复/发送器异常/节点修改等待超时一律转 needs_review（非 failed、非终态、不被调度领取、不自动重发）；confirm_sent→simulated、confirm_not_sent→pending（保留 retry_count）；原因必填；条件 UPDATE 防并发；同事务写 send_logs+review_logs+执行记录终态+残留租约 closed_by_review。
+- **真实适配器幂等接口设计**（`sender.py`）：IdempotentSenderAdapter ABC（send_with_key）。**仅接口设计，未实现端到端 exactly-once**。
+- **人工核验界面**（`main_window.py`）：主窗口"待核验任务"入口；ReviewDialog 8 列（任务ID/外部任务ID/节点wxid/群名称/计划发送时间/最近执行时间/最后错误或不确定原因/核验状态）+确认已发送/确认未发送并重新入队/查看执行日志，二次确认默认 No+原因必填；ExecutionLogDialog 9 列执行记录+5 列核验记录；STATUS_LABELS 增"待人工核验"。
+- `tests/test_send_safety.py`：37 项新增（v4 迁移零丢失×3、授权幂等×7、节点修改并发×7、发送异常释租×2、崩溃恢复×3、核验闭环×6、多线程+多进程并发×2、offscreen 核验 GUI×7）。
+
+### 修改（P0）
+- `taskpilot/repository.py`：finalize_task/recover_stale_task 增可选参数（execution_id/execution_status/lease_id/lease_reason/review_reason），同事务联动执行记录与租约；不传保持旧行为。新增 list_executions/latest_execution/latest_execution_time/active_lease_count/list_review_logs。
+- `taskpilot/services/node_service.py`：get_node 返回 version；configure/confirm_pending 受修改锁与版本保护；change_node 三段式（抢锁→等在途排空→超时转核验→条件 UPDATE 写新配置 version+1+清扫+删锁，异常兜底删锁）；不删历史任务与日志。
+- `taskpilot/services/scheduler.py`：recover_stale 一律 needs_review（retry_increment=False）+cleanup_stale_lock；run_due 接入统一授权（授权失败→failed、发送器异常→needs_review、finalize 联动执行/租约、凭据失效 release_abandoned）。
+- **旧测试适配（不删除、不跳过）**：test_reliability RecoveryTests 三用例改名并按 needs_review 语义改写、test_stability:188 断言改写（豁免 A 类共 4 处，理由见测试报告）；test_node_rule 链式迁移断言改 SCHEMA_VERSION（数据适配）。其余 141 项原样通过。
+- `taskpilot/config.py`：APP_VERSION → 0.1.5。
+- `README.md`、`TASKPILOT_PROJECT_STATE.md`：更新为 0.1.5。
+- `docs/数据库迁移与状态机说明.md`：追加"五、0.1.5 修订（v3→v4）"。
+
+### 新增文档
+- `docs/新增功能说明_0.1.5.md`（含模拟真实对照表）、`docs/文件修改清单_0.1.5.md`、`docs/测试报告_0.1.5.md`、`docs/测试日志_0.1.5.md`（182 项原始输出全文）、`docs/已知问题与下一步建议_0.1.5.md`。
+
+### 删除
+- 无文件删除。node_service._write_config（无调用方内部死代码）移除，行为由 change_node 事务 B 覆盖。
+
+### 数据库说明
+- v3→v4 只增不改不删：3 新列+3 新表+索引；旧行新列取默认/回填空值；历史任务、日志、账号、设置零丢失（逐行比对测试）；旧程序对 v4 库拒绝打开（保护）。
+
+### 测试记录（真实执行）
+- 环境：Windows 10（19045），Python 3.14.6，PySide6_Essentials 6.12.1 + shiboken6 6.12.1。
+- 全量：`python -X utf8 -m unittest discover -s tests -v` → **Ran 182 tests in 36.265s OK（182 通过/0 失败/0 错误/0 跳过）**。
+- 编译：`python -m compileall -q taskpilot tests main.py` → 通过。
+- windows 原生平台冒烟：标题"TaskPilot - 开发测试版 0.1.5"、正常关闭（SMOKE OK）。
+- ZIP 解压复验：见测试报告与交付汇报。
+- 未验证：人工桌面交互；真实企微发送与真实 API（能力不存在）；端到端 exactly-once（未实现）。
+
+### Git（完整 Commit ID）
+- a8680908686bf1efdcc5984ef1c76156987ec254 feat(db)
+- 7ef729969122defaba64f692f6d8f95f7189c526 feat(send)
+- 63c0bf7a23f31e065d2ea93109934d8f78b24a65 feat(review)
+- 9049c4a3f44d0755b05314f7038343a92630fbf3 feat(ui)
+- 430c6750d5a48852234d775284d91aaff954a761 test(reliability)
+- 文档与版本收口提交见文件修改清单（提交 6）。
+
 ## 0.1.4 开发测试版（2026-12-22）——单机单节点 wxid 规则落地
 
 基线：TaskPilot_开发测试版_0.1.3 完整源码。增量开发，未推倒重写、未换技术栈（Python/PySide6/SQLite）、未删既有功能与历史数据、未改授权规则。**数据库 v2→v3 为纯 DML 迁移（无 DDL）**。145 项测试全部通过（旧 98 项全部保留，其中与新规则根本矛盾的断言按书面豁免改写，详见测试报告豁免表；新增 47 项）。**待 ChatGPT 第四次审核，未认定正式通过版本。**

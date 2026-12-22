@@ -1,75 +1,75 @@
 # TaskPilot 项目状态
-- 当前版本：0.1.4 开发测试版（**待 ChatGPT 第四次代码审核，未认定正式通过**）
-- 基线：TaskPilot_开发测试版_0.1.3 完整源码（增量开发，未推倒重写，未删既有功能，未改授权规则）
+- 当前版本：0.1.5 开发测试版（**待 ChatGPT 第五次代码审核，未认定正式通过**）
+- 基线：0.1.4（基准 Commit 416a998b98e615aae3d445cf7daaac724c08a5e4；分支 feature/TP-015-send-safety 基于 origin/develop=6a2b38f）
+- 主题：发送安全与可靠性加固（增量开发，未推倒重写，未删既有功能，未改授权规则）
 - Python：3.11+（本轮测试实际执行环境 Python 3.14.6）
 - UI：PySide6_Essentials 6.12.1 + shiboken6 6.12.1（技术栈未变）
-- 数据库：SQLite，结构版本 **3**（v2→v3 为**纯 DML 迁移，无 DDL**；v0/v1 旧库逐级自动迁移，数据保留）
+- 数据库：SQLite，结构版本 **4**（v3→v4 只增不改不删；v0 旧库逐级自动迁移，数据零丢失）
 - API 接口版本：待外部平台资料确认（当前仅适配器接口 + 模拟数据源）
 
-## 本轮实现（0.1.4，对应任务书八项 P0）
-1. **P0-01 唯一节点配置**：新增 `services/node_service.py`（NodeService）；节点持久化于 `app_settings` 单键 `node_config`（JSON：wxid/state/configured_at），一次 UPSERT 原子写入；configure 用条件 UPDATE 防并发重复配置；state ∈ unconfigured/configured/pending_confirm；禁止停用当前节点、禁止新增第二节点、pending 期间拒绝一切配置写操作（仅放行确认）。重启后配置有效（T16 测试）。
-2. **P0-02 历史多账号迁移**：`_migrate_2_to_3` 三分支——0 条→未配置；1 条→自动迁移为节点（保留 wxid/名称/备注，写迁移日志）；多条→待确认（不擅选、不删除、暂停执行，用户单选确认后恢复，其余账号置停用档案保留）。幂等（键已存在不覆盖）；全新空库补播 unconfigured；迁移失败触发器注入测试验证全回滚、历史任务/日志零丢失。变更日志键 `node_change_log`（时间/前后 wxid/操作/结果，无凭据）。
-3. **P0-03 同步严格过滤**：import_tasks 逐条 strip 后精确全等匹配；空/NULL/纯空格拒绝；未配置/待确认不导入可执行任务。统计恒含 `inserted/skipped/skipped_wxid_mismatch/skipped_wxid_empty`，detailed 另含 `failed/errors/simulated`；不匹配任务不计为成功导入。仍用 MockTaskAdapter，未虚构外部 API。
-4. **P0-04 服务层防绕过**：TaskService.add/update 校验节点 wxid（手动创建同规则），不匹配/为空/未配置一律中文错误拒绝；update 的 sending 保护检查仍在最前。repository 数据层保持纯净（多进程认领 fixture 依赖），防线在服务层+调度+发送守卫（T08/T17 测试）。
-5. **P0-05 调度再校验**：run_due 入口节点门控（未配置/待确认返回 []，不依赖 UI）；认领后 send 前 validate_task_wxid + match_for_task 再验；不满足不调 sender.send、finalize failed 记明确原因（retry_increment=False，不无限循环）。**删除 0.1.3 空 wxid 兼容放行分支**；match_for_task 空 wxid 改拒绝。原子认领/重试/日志事务/多进程防重全部保留（回归测试通过）。
-6. **P0-06 发送最后守卫**：sender.py 新增 GuardedSender(inner, node_service) 包装器，send 前再验节点匹配，拒绝返回 SendResult(False, "[发送守卫拒绝] …", retryable=False)；生产组装（MainWindow 与 scheduler 默认）均为 GuardedSender(MockWeComSender())；直调守卫同样被拒（T18 测试）。发送仍为模拟。
-7. **P0-07 单节点界面**：NodeConfigDialog/NodeEditDialog 替代 AccountDialog/AccountEditDialog；显示当前节点 wxid/状态/配置时间/说明/修改入口；无新增第二节点按钮；未配置/待确认明显提示（启动弹窗+状态栏三态文案）；修改二次确认；待确认历史账号单选表；档案六列两态显示保留；蓝白中文不变。
-8. **P0-08 节点修改安全**：change_node 单事务写配置+变更日志，随后单条条件 UPDATE 清扫：`status IN('pending','retry_wait') AND COALESCE(TRIM(wxid),'')!=新节点` → failed 记原因；**绝不触碰 sending 与已完成任务，不删除任何行**；并发安全测试验证 sending 不被改写。confirm_pending 同事务：选定账号→configured+其余 enabled=0+日志。
+## 本轮实现（0.1.5，对应任务书 P0×4 + P1×2）
+1. **P0 统一发送授权（节点变更与发送竞态）**：新增 `services/send_authorization.py`。authorize 单事务：修改锁检查→节点快照（wxid+version）→精确匹配→唯一执行记录→发送租约；mark_sending→send→finalize 同事务联动执行记录终态+租约释放+日志；finalize 凭据失效 release_abandoned 兜底。节点修改三段式（抢锁→wait_leases_drained 默认10s→超时 abort_inflight_to_review→条件 UPDATE 写新配置 version+1+清扫+删锁，异常 finally 删锁）。修改期间 authorize 拒绝新发送；configure/confirm_pending 受锁与版本保护。**0.1.4 GuardedSender 残余竞态已消除**（7 项并发专项测试：在途安全完成/超时转核验/修改期间禁发/并发修改互斥/异常释锁回滚/旧节点任务不得在新节点执行/历史日志零改动）。
+2. **P0 needs_review（防真实发送重复）**：超时恢复**一律** needs_review（不再自动 retry_wait/failed，retry_increment=False）；发送器异常→needs_review（aborted_exception）；节点修改等待超时→needs_review（aborted_node_change）。needs_review 非 failed 非终态，due/retry_ready/claim/run_due 均不领取，恢复扫描不重新入队。人工核验闭环见第 5 项。三类结果明确区分：可重试失败（原机制保留）/不确定（needs_review）/已确认成功（simulated）。
+3. **P0 幂等保护基础**：send_executions UNIQUE(task_id,attempt)+部分唯一索引 idx_exec_inflight（在途互斥）；idempotency_key=external_task_id#attempt；send_logs 增 execution_id/external_task_id（迁移仅回填空值）；执行记录含节点快照/状态/起止时间；授权、状态、日志同事务（触发器注入全回滚测试）。`sender.py` 新增 IdempotentSenderAdapter ABC（send_with_key）——**真实适配器幂等接口仅设计；端到端 exactly-once 未实现，如实声明**。
+4. **P0 节点修改安全**：单机单节点规则与五层校验链全保留；修改期间禁新发送；在途安全完成或转核验；旧节点任务不得在新节点执行；不删除历史任务与发送日志（change_node 前后 send_logs 逐行相等测试）；不匹配 pending/retry_wait 清扫 failed 记原因；sending 与终态不动。
+5. **P1 人工核验服务与界面**：`services/review_service.py`（list_pending 联最近执行上下文；confirm_sent→simulated、confirm_not_sent→pending 保留 retry_count；reason 必填 strip 空拒绝；条件 UPDATE WHERE status='needs_review' 防并发，双操作并发仅一成功；同事务 send_logs+review_logs+执行记录终态+残留租约 closed_by_review）。GUI：主窗口"待核验任务"→ReviewDialog 8 列（任务ID/外部任务ID/节点wxid/群名称/计划发送时间/最近执行时间/最后错误或不确定原因/核验状态）+确认已发送/确认未发送并重新入队/查看执行日志/刷新/关闭；二次确认默认 No+原因必填（空原因警告拦截）；ExecutionLogDialog 9 列执行记录+5 列核验记录；STATUS_LABELS 增"待人工核验"。
+6. **P1 回归测试**：旧 145 项全保留（4 处断言按书面豁免改写：test_reliability RecoveryTests 三用例+test_stability:188，均为 needs_review 新语义；test_node_rule 链式迁移断言改 SCHEMA_VERSION 属数据适配）；新增 tests/test_send_safety.py 37 项（迁移零丢失3/授权幂等7/节点并发7/异常释租2/崩溃恢复3/核验闭环6/多线程多进程2/offscreen GUI7）。**全量 182 项 OK（36.265s）**，完整原始日志 docs/测试日志_0.1.5.md。
 
-## 已真实实现（0.1.2/0.1.3 建立，本轮全部保留）
-- **调度可靠性**：原子认领（单条条件 UPDATE + SQLite 写锁）；sending + claimed_at 凭据；终态与发送日志同事务；finalize 凭据校验；崩溃遗留 sending 超时恢复（默认 300 秒可配）；恢复状态+日志同事务原子化
-- **失败重试**：retry_wait；retry_count/next_retry_at/last_error；线性退避 n×60 秒；上限可配（默认 3，0–10）；**max_retries 不含首次执行，总执行=1+n**；不可重试错误直接终态
-- **并发导入原子去重**：ON CONFLICT(external_task_id) DO NOTHING；冲突计 skipped；IntegrityError 兜底
-- **sending 保护**：数据层 update/delete 条件拒绝 + UI 双检查与保存前重读回填
-- **多进程防重**：subprocess 独立进程认领实测（本轮回归再次通过）
-- **后台执行**：QThread + worker moveToThread；队列信号回 GUI；busy 防重叠；停止标志+超时保护+重试收尾（上限 3 次），**绝不 terminate**
-- **界面**：任务 CRUD、状态筛选、群名/wxid 搜索、发送日志查看（含 attempt）、同步与重试设置、运行状态提示；蓝白中文
-- **数据库并发**：独立连接 + timeout=5s + busy_timeout=5000
-- **迁移框架**：v0 先置 1 再逐级迁移；逐条 execute 事务原子；幂等可重跑；未来版本拒绝
-
-## 保留的既有能力（0.1.0/0.1.1）
-- 任务 CRUD、编辑保状态/来源/外部 ID、external_task_id 去重、时间校验归一
-- 同步适配器抽象 + 错误分类 + MockTaskAdapter；手动/自动模拟同步（间隔可配）
-- schema 版本化、幂等打开；连接事务上下文管理
-- 统一滚动日志（不含消息正文与凭据）；模拟发送器明确标注
-- wx_accounts 表保留为节点信息载体+历史档案（增改/启停/列表数据层能力保留，公开写入口由 NodeService 管控）
+## 已真实实现（0.1.2/0.1.3/0.1.4 建立，本轮全部保留）
+- 原子认领（条件 UPDATE+SQLite 写锁）+claimed_at 凭据；终态与日志同事务；finalize 凭据校验
+- 失败重试：retry_wait、线性退避 n×60s、max_retries 不含首次（总执行=1+n）、不可重试直接终态
+- 并发导入原子去重（ON CONFLICT DO NOTHING）+节点过滤；sending 编辑/删除双保护
+- 多进程防重（subprocess 实测，本轮再次通过）；独立连接+timeout=5s+busy_timeout=5000
+- 后台 QThread+worker：停止标志+超时保护+重试收尾（上限3次），绝不 terminate
+- 单节点五层校验链（同步/服务层/调度门控/认领后再验/发送守卫）；节点变更日志无凭据
+- 迁移框架：v0 先置 1 逐级迁移、逐条 execute 事务原子、幂等可重跑、高版本拒绝
+- 界面：任务 CRUD、筛选搜索、发送日志、同步与重试设置、节点配置、蓝白中文
 
 ## 模拟实现（明确标注）
-- 企业微信发送：MockWeComSender（外加 GuardedSender 节点守卫）——不操作真实企业微信、不真实发送
+- 企业微信发送：MockWeComSender（GuardedSender 守卫+发送授权租约）——不操作真实企业微信
 - 任务同步：MockTaskAdapter——不连接任何外部平台
 
 ## 占位功能
 - 一机一码授权、离线 7 天、防时间回拨（LicenseService 接口骨架，本轮未改授权规则）
 
-## 尚未实现
-- 真实外部 API 同步（等待正式接口资料）
-- 企业微信真实发送与真实账号识别
-- 执行中任务的主动中断/超时取消（现为认领超时检测与恢复）
-- EXE 与安装包
+## 尚未实现（任务书本轮明确暂缓）
+- 真实企业微信发送、真实外部 API 同步、授权服务器、离线 7 天校验、防时间回拨、EXE
+- 端到端 exactly-once（仅本地幂等基础+接口设计）
+- 执行中任务主动中断/超时取消（现为认领超时检测+转核验）
 
 ## 尚未验证
-- **GUI 人工桌面交互**：offscreen 20 项自动化测试与 windows 平台冒烟已通过，但鼠标点击、真实模态对话框人工操作、渲染/DPI/字体效果未做人工验收
+- GUI 人工桌面交互（offscreen 27 项+windows 原生冒烟通过；鼠标/真实模态框/渲染/DPI 未人工验收）
 - 真实企微发送与真实 API（能力不存在，无从验证）
 - 长时间运行稳定性（数小时级以上）
 
-## 已知 Bug / 限制（摘要，详见 docs/已知问题与下一步建议_0.1.4.md）
-- **at-least-once 语义**：发送成功后、终态提交前崩溃，恢复扫描会重发（模拟无害；接真实发送前必须幂等确认）
-- **GuardedSender 校验后节点恰变更的残余竞态**：校验通过与实际发送之间节点被改的极小窗口（单机模拟可接受；清扫+认领复查兜底）
-- **节点变更清扫为终态处理**：被清扫任务置 failed，改回原节点不会自动恢复，需手动新建
-- 认领超时阈值须大于真实发送最大耗时；恢复扫描无法区分崩溃与缓慢执行
+## 已知 Bug / 限制（摘要，详见 docs/已知问题与下一步建议_0.1.5.md）
+- **（已解决）GuardedSender 残余竞态**：0.1.5 统一发送授权+租约+修改锁消除；节点修改不能绕过在途发送保护
+- **（已消除自动重发路径）at-least-once**：超时/异常一律 needs_review 人工核验，不再自动重发；但端到端 exactly-once 仍未实现，真实发送"已发出未记录"窗口靠核验兜底
+- 节点修改在途等待默认 10 秒：真实发送耗时更长时需调大 lease_wait_seconds，否则在途转核验增加人工量
+- 节点变更清扫为终态：改回原节点不自动恢复，需手动新建
+- needs_review 无自动提醒：依赖用户主动打开核验界面（安全但可能延迟处理）
+- 认领超时阈值须大于真实发送最大耗时；恢复扫描无法区分崩溃与缓慢执行（误接管后果现为转核验，风险降低）
 - created_at/updated_at（UTC）与 scheduled_at（本地时间）两套时间语义并存（0.1.0 遗留）
-- 关闭超时重试达上限后窗口保持不关闭并警告（保护性设计）
-- 调度由 GUI 定时器触发，程序关闭即停止；多实例防重限于同一数据库文件
+- 关闭超时重试达上限后窗口保持并警告（保护性设计）；调度由 GUI 定时器触发，关闭即停；多实例防重限同一数据库文件
 
 ## 测试状态（真实执行）
-- 全量：**145 项全部通过（0 失败/0 错误/0 跳过）**——test_core 27 + test_reliability 37 + test_stability 17 + test_gui 20 + test_node_rule 44（新增）
-- 旧 98 项测试全部保留、不删除不跳过；与新规则根本矛盾的断言按书面豁免改写（详见测试报告豁免表），其余为数据适配
-- compileall 通过；ZIP 解压复验通过；windows 平台冒烟通过
-- 详见 `docs/测试报告_0.1.4.md`
+- 全量：**182 项全部通过（0 失败/0 错误/0 跳过）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety37（新增）
+- 旧 145 项全保留、不删除不跳过；4 处根本矛盾断言按书面豁免改写（见测试报告豁免表），其余原样
+- compileall 通过；windows 原生平台冒烟通过（标题 0.1.5、正常关闭）；ZIP 解压复验见测试报告
+- 详见 `docs/测试报告_0.1.5.md` 与 `docs/测试日志_0.1.5.md`
+
+## Git（分支与完整 Commit ID）
+- 分支：feature/TP-015-send-safety（基于 origin/develop=6a2b38f；main 未经审核不动）
+- a8680908686bf1efdcc5984ef1c76156987ec254 feat(db): v4迁移
+- 7ef729969122defaba64f692f6d8f95f7189c526 feat(send): 发送授权与节点协调
+- 63c0bf7a23f31e065d2ea93109934d8f78b24a65 feat(review): 人工核验服务
+- 9049c4a3f44d0755b05314f7038343a92630fbf3 feat(ui): 核验界面
+- 430c6750d5a48852234d775284d91aaff954a761 test(reliability): 专项测试37项
+- 文档与版本收口提交见 docs/文件修改清单_0.1.5.md
 
 ## 下一步
-1. **ChatGPT 第四次代码审核与测试（本轮交付的前提步骤，未审核不认定通过）**。
-2. Windows 真实桌面人工验收：鼠标交互、模态对话框、渲染效果、长时间运行。
-3. 用户提供外部平台 API 文档与脱敏鉴权样例，实现真实 TaskSourceAdapter。
-4. 设计真实企微发送方案：幂等确认、执行中主动中断、真实账号识别。
-5. 授权服务器与客户端校验开发。
+1. **ChatGPT 第五次代码审核与测试（本轮交付前提，未审核不认定通过；审核通过才合并 main+Tag）**。
+2. Windows 真实桌面人工验收（核验界面交互、节点修改并发桌面观察、长时间运行）。
+3. 真实发送方案设计：优先平台 API 幂等键；鼠标键盘模拟需发送存证+结果确认，needs_review 常态兜底；实现 send_with_key 与执行取消。
+4. needs_review 积压提醒；外部平台 API 资料到位后实现真实 TaskSourceAdapter。
+5. 授权服务器与客户端校验（一机一码/离线7天/防回拨）独立阶段开发。
