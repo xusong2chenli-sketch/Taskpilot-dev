@@ -1,7 +1,7 @@
 # TaskPilot 项目状态
-- 当前版本：0.1.8 开发测试版（**TP-API-001 外部平台模拟 API 系统与真实接口适配架构**完成，**待审核，未认定正式通过，不得提前合并**）
-- 基线：TP-UI-002 收口 HEAD b250bcf28ac5cc3345300d0b0a16fd178fece5be（feature/TP-UI-002-service-integration，**尚未通过审核、未合并 develop**）；新分支 feature/TP-API-001-mock-platform-api 基于该 HEAD 创建
-- 主题：独立模拟平台 HTTP 服务 + 真实 HTTP 适配器 + 增量同步/变更检测/故障处理（模拟平台数据库→HTTP API→Adapter→SyncService→SQLite→UI；增量开发，未推倒重写，未删既有功能，**本轮零数据库迁移**，发送安全机制与单节点规则零回退；hnwb OpenAPI 不可获取，未猜测真实接口，已请求 openapi.json）
+- 当前版本：0.1.8-R1 开发测试版（**TP-API-001-R1 真实平台只读 API 适配与职位消息生成**完成，**待审核，未认定正式通过，不得提前合并**；真实平台带 Key 验证未完成，阻塞于用户提供 OpenAPI JSON＋只读 Key）
+- 基线：TP-API-001 收口 HEAD ba0a312760fb302f0a3dd490d376f15fceb27030（feature/TP-API-001-mock-platform-api，**尚未通过审核、未合并 develop**）；R1 在原分支增量开发
+- 主题：保留模拟 API＋真实 hnwb.net 只读适配（X-Api-Key 头/仅 GET/五接口）＋DPAPI 密钥加密＋职位信息获取/详情链接/消息生成（模板可配置）＋外部群 chat_id 人工映射（零自动关联）；**本轮零数据库迁移（沿用 v6）**，发送安全机制与单节点规则零回退；真实企微发送仍禁用，不宣称 exactly-once
 - Python：3.11+（本轮测试实际执行环境 Python 3.14.6）
 - UI：PySide6_Essentials 6.12.1 + shiboken6 6.12.1（技术栈未变）
 - 数据库：SQLite，结构版本 **6**（v3→v4→v5→v6 只增不改不删；v0 旧库逐级自动迁移，数据零丢失；v6 为 TP-016 外部任务快照/状态日志表+tasks 外部字段+两配置键）
@@ -67,6 +67,18 @@
 8. **待处理问题延续**：发送安全与 API Key 明文存储**继续保留清单，未标记已解决**；exactly-once 未实现；增量-only 删除盲区（外部软删除不自动取消本地任务，保守保留）。
 9. **文档收口**：docs/ 十二份新文档+三日志 md+13 张截图；README/CHANGELOG 升 0.1.8。提交 07dca09bd5d3fb25f5ffce8553303bcfa61e210e。
 
+## TP-API-001-R1 轮（0.1.8-R1，2026-12-22）
+1. **DPAPI 密钥安全存储**（security_store.py，ctypes crypt32 当前用户范围）：加密落盘/解密回填；失败回退明文＋key_encrypted=False 明示；解密失败空 Key＋key_decrypt_failed 标记不返密文。set_api_mode 放开 real（须地址+Key，清游标）；test_real_connection 只读探测为 connected_verified 唯一升级入口；legacy test_connection 语义保留。提交号见 Git 节（待回填）。
+2. **真实只读适配器**（real_api_adapter.py 占位重写）：HnwbReadonlyClient 仅 GET＋X-Api-Key 头（不进 URL/日志/异常）；五接口 task_list/task_detail/group_list/group_label_list/job_info＋health_check；错误矩阵 401/403→AUTH、429→SERVER 限流、90002→AUTH、未知业务码保守 SERVER、超时→NETWORK、坏 JSON→FORMAT；RealApiAdapter 分页聚合/映射/raw 保留/空 Key 零请求；supports_incremental=False 不宣称真实增量。**sync_service._redacted_raw 修复嵌套 raw 凭据脱敏缺口（首跑测试暴露的真实缺陷，修实现不放宽测试）。**
+3. **职位服务层**：job_models.py（JobInfo 标准对象＋JobMessageBuilder 模板可配置/未知占位符拒绝/多职位不静默丢失/缺字段"（未提供）"）；job_info_service.py（职位 ID 只认明确命名键，messages JSON 字符串递归解析，非法明确报错；端到端任一失败整体拒绝）；job_detail_url.py（URL 集中管理，/job/{id} 网页格式首页实测可开，/pages/jobs/detail 小程序路径 verified=False，ID 白名单防注入）。
+4. **外部群映射**（group_mapping_service.py）：chat_id→本机企微群名人工映射零自动关联；群列表/标签只读缓存 app_settings 单键；留痕上限 200。
+5. **UI 增量（沿用 TP-UI-001 未重新设计）**：APP_VERSION 0.1.8-R1；PlatformQueryWorker 后台只读查询防重叠；同步页 real 启用＋模式文案＋DPAPI 提示＋职位模板对话框；群配置页外部群映射区（7 列表）；任务详情职位消息预览（只读不发送）；工作台四态；"[真实只读同步]"标注。
+6. **零数据库迁移**：SCHEMA_VERSION 保持 6；加密 Key/群缓存/职位模板均存既有 app_settings JSON 键。
+7. **测试**：tests/test_real_api_tp001r1.py 84 项（11 类本地桩仅 GET/故障注入 9 种/虚构脱敏数据）；A 类模拟专项 57 项无退化；全量 **478 项 OK（132.471s）**；3 处旧断言书面豁免（real 模式启用/空 Key 防护/选项启用，任务书 §二/§六 授权）；首跑 82 过 2 败如实记录（键名笔误＋嵌套 raw 脱敏缺陷）；NO_PROXY 环回直连处置系统代理假失败（未改系统设置/产品源码）；windows 冒烟 SMOKE_OK 16 张截图 docs/ui_screenshots_0.1.8-R1/。
+8. **真实验证阻塞（如实标注）**：真实平台带 Key 调用未执行——OpenAPI JSON＋只读 Key 待用户提供；messages 真实脱敏样例、/job/info 真实字段、分页真实语义、/pages/jobs/detail 小程序访问方式均未验证（验收 §九.4/5/7 未闭环）。公开无 Key 探测真实证据：/openapi/ 返回 90002；/pages/jobs/detail 重定向回首页；/job/2286 浏览器可开。
+9. **待处理问题延续**：真实企微发送仍禁用；exactly-once 未实现（TP-015 保留）；DPAPI 不可用时明文回退风险明示；增量-only 删除盲区保留。
+10. **文档收口**：docs/ 十份 R1 文档＋交付报告＋双原始日志＋16 张截图；README/CHANGELOG/STATE 升 0.1.8-R1。
+
 ## 已真实实现（0.1.2/0.1.3/0.1.4 建立，本轮全部保留）
 - 原子认领（条件 UPDATE+SQLite 写锁）+claimed_at 凭据；终态与日志同事务；finalize 凭据校验
 - 失败重试：retry_wait、线性退避 n×60s、max_retries 不含首次（总执行=1+n）、不可重试直接终态
@@ -79,21 +91,21 @@
 
 ## 模拟实现（明确标注）
 - 企业微信发送：MockWeComSender（GuardedSender 守卫+发送授权租约）——不操作真实企业微信
-- 任务同步：0.1.8 起为**本地模拟平台（mock_platform/）真实 HTTP 通信**——独立服务进程、真实网络端口、X-API-Key 鉴权、分页/增量/故障注入，全部标注"模拟专用"，**不是真实业务平台**；未配置模拟平台时回退旧 MockTaskAdapter（内置示例，不连接任何外部平台）；真实平台 API 仍无请求（RealApiAdapter 占位、真实模式禁用）
+- 任务同步：0.1.8 起为**本地模拟平台（mock_platform/）真实 HTTP 通信**——独立服务进程、真实网络端口、X-API-Key 鉴权、分页/增量/故障注入，全部标注"模拟专用"，**不是真实业务平台**；未配置模拟平台时回退旧 MockTaskAdapter（内置示例，不连接任何外部平台）；0.1.8-R1 起真实只读适配器已实现（五接口/错误矩阵/脱敏，本地桩 84 项验证；**真实平台带 Key 调用待 OpenAPI JSON＋只读 Key，未完成真实验证**）
 
 ## 占位功能
 - 一机一码授权、离线 7 天、防时间回拨（LicenseService 接口骨架，本轮未改授权规则）
 
 ## 尚未实现（任务书本轮明确暂缓）
-- 真实企业微信发送、真实外部 API 对接（URL/鉴权/字段映射/分页/状态值待文档）、授权服务器、离线 7 天校验、防时间回拨、EXE、多 wxid
-- **API Key 加密存储**（当前明文保存，Windows DPAPI/凭据管理器方案仅预留）
-- 群名称映射管理界面（mappings 结构已预留，当前仅配置级）
+- 真实企业微信发送、授权服务器、离线 7 天校验、防时间回拨、EXE、多 wxid；**真实外部 API 只读适配已实现（0.1.8-R1），真实平台带 Key 验证待 OpenAPI JSON＋只读 Key**（messages 真实样例/职位真实字段/分页真实语义/小程序页面访问方式未验证）
+- ~~API Key 加密存储~~ **已实现（0.1.8-R1，Windows DPAPI 当前用户范围）**；DPAPI 不可用时回退明文＋key_encrypted=False 明示风险
+- ~~群名称映射管理界面~~ **外部群 chat_id 人工映射已实现（0.1.8-R1，零自动关联＋群/标签只读缓存）**；旧群名 mappings 配置级结构保留
 - 端到端 exactly-once（仅本地幂等基础+接口设计）
 - 执行中任务主动中断/超时取消（现为认领超时检测+转核验）
 
 ## 尚未验证
 - GUI 人工桌面交互（offscreen 57 项 GUI 测试+windows 原生冒烟通过；托盘图标真实点击/ask 弹窗鼠标操作/多显示器与高 DPI 组合未人工验收）
-- 真实企微发送与真实 API（能力不存在，无从验证）
+- 真实企微发送（仍禁用，无从验证）；真实 API 只读调用（适配已实现，带 Key 真实验证阻塞于用户提供 OpenAPI JSON＋只读 Key）
 - 长时间运行稳定性（数小时级以上）
 
 ## 已知 Bug / 限制（摘要，详见 docs/已知问题与下一步建议_0.1.5.md）
@@ -107,7 +119,8 @@
 - 关闭超时重试达上限后窗口保持并警告（保护性设计）；调度由 GUI 定时器触发，关闭即停；多实例防重限同一数据库文件
 
 ## 测试状态（真实执行）
-- 全量（TP-API-001 轮，最新）：**394 项全部通过（0 失败/0 错误/0 跳过，148.538s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74 + ui_framework30 + ui_integration34 + mock_platform_api57；专项 57 项 OK（61.201s，全部真实 HTTP）；compileall 含 mock_platform 通过；windows 冒烟 SMOKE_OK pages=13+13 张截图；日志 docs/测试日志_TP-API-001.md（394 全文）、新增测试日志_TP-API-001.md（57 全文）、冒烟日志_TP-API-001.md、报告 docs/测试报告_TP-API-001.md（§12 十八项对照+五类标注）；旧测试唯一书面豁免 test_ui_framework:355 标题版本断言
+- 全量（TP-API-001-R1 轮，最新）：**478 项全部通过（0 失败/0 错误/0 跳过，132.471s，EXIT=0）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74 + ui_framework30 + ui_integration34 + mock_platform57 + real_api_tp001r1 84；R1 专项 84 项 OK（41.517s，本地桩仅 GET）；A 类模拟专项 57 项无退化；compileall 通过；windows 冒烟 SMOKE_OK 16 张截图 docs/ui_screenshots_0.1.8-R1/；原始日志 docs/test_logs/full_regression_0.1.8-R1.log＋new_tests_0.1.8-R1.log（随 ZIP 交付不入 Git）；报告 docs/测试报告_TP-API-001-R1.md；3 处旧断言书面豁免（test_mock_platform_api：real 模式启用/空 Key 防护/选项启用，任务书 §二/§六 授权）；首跑 82 过 2 败如实记录并修复（测试键名笔误＋源码嵌套 raw 脱敏真实缺陷）；系统代理截获环回致假失败→测试命令 NO_PROXY 环回直连（未改系统设置/产品源码）
+- 全量（TP-API-001 轮）：**394 项全部通过（0 失败/0 错误/0 跳过，148.538s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74 + ui_framework30 + ui_integration34 + mock_platform_api57；专项 57 项 OK（61.201s，全部真实 HTTP）；compileall 含 mock_platform 通过；windows 冒烟 SMOKE_OK pages=13+13 张截图；日志 docs/测试日志_TP-API-001.md（394 全文）、新增测试日志_TP-API-001.md（57 全文）、冒烟日志_TP-API-001.md、报告 docs/测试报告_TP-API-001.md（§12 十八项对照+五类标注）；旧测试唯一书面豁免 test_ui_framework:355 标题版本断言
 - 全量（TP-UI-001 轮）：**303 项全部通过（0 失败/0 错误/0 跳过，69.286s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74 + ui_framework30；日志 docs/测试日志_TP-UI-001.md、报告 docs/测试报告_TP-UI-001.md（五类标注+§9 验收对照）；windows 冒烟+11 张截图
 - 全量（TP-016 轮）：**273 项全部通过（54.958s）**；日志 docs/测试日志_0.1.6.md、报告 docs/测试报告_0.1.6.md（五类标注）
 - 专项（TP-016）：74 项 OK（11.729s）；compileall 通过；windows 原生冒烟通过（标题 0.1.6、主表 12 列、两对话框、安全关闭）
@@ -118,6 +131,13 @@
 
 ## Git（分支与完整 Commit ID）
 - **当前分支：feature/TP-API-001-mock-platform-api**（基于 feature/TP-UI-002-service-integration HEAD=b250bcf28ac5cc3345300d0b0a16fd178fece5be；main/develop=6a2b38f26af179822875f8852060b91d252512b2 未经审核不动；v0.1.4 标签完好；不强制推送、不合并 PR、不打 Tag）
+- TP-API-001-R1 轮新增提交（按模块，基线 ba0a312760fb302f0a3dd490d376f15fceb27030；完整 ID 提交后回填）：
+  - feat(security): DPAPI 密钥加密存储＋real 模式门控＋只读连接测试（待回填）
+  - feat(api): 真实只读适配器五接口＋错误矩阵＋嵌套 raw 脱敏修复（待回填）
+  - feat(job): 职位标准对象/解析/链接/消息模板＋外部群映射服务（待回填）
+  - feat(ui): R1 UI 增量＋版本 0.1.8-R1（待回填）
+  - test(api): R1 专项 84 项＋3 处书面豁免（待回填）
+  - docs(api): R1 交付文档＋README/CHANGELOG/STATE 升 0.1.8-R1（待回填）
 - TP-API-001 轮新增提交（按模块）：
   - c201196f26441d3899e964ebc31645cb38d1250d feat(mock-platform): 独立模拟平台HTTP服务（鉴权/分页/增量/CRUD/故障注入/fixtures）
   - e64af3807ba2f0345f95996c2736f7b0d8baab38 feat(sync): HTTP适配器+增量游标+变更检测+内容更新白名单+模拟连接测试
@@ -158,9 +178,9 @@
 
 ## 下一步
 1. **TP-016 轮提审（PR 仍为审核草稿，审核通过才合并 develop，发布时再合 main+Tag，不得提前合并）**；0.1.5.1（TP-015）分支同样待审，合并顺序由审核方裁定。
-2. **获取真实 API 文档（阻塞项）**：鉴权/任务拉取接口/字段定义/状态枚举/分页与增量规则/错误码；到位后实现真实 TaskAdapter 与字段映射（同步引擎与本地库无需改动）。
-3. **API Key 安全存储**：Windows DPAPI 或凭据管理器落地，迁移明文 Key 并清除残留。
-4. 群名称映射管理界面（mappings 预留结构上实现显式映射与校验）；同步失败退避与增量游标。
+2. **真实平台验证（阻塞项，0.1.8-R1 遗留）**：用户提供 hnwb.net OpenAPI JSON＋只读 API Key 后，执行带 Key 真实只读调用——messages 真实脱敏样例取证、/job/info 真实字段核对、分页真实语义验证、/pages/jobs/detail 小程序访问方式验证（验收 §九.4/5/7 闭环）；只读适配器代码已就绪。
+3. ~~API Key 安全存储~~ **已完成（0.1.8-R1，DPAPI）**；遗留：DPAPI 不可用环境的明文回退风险明示，旧明文 Key 迁移清理待真实 Key 到位后执行。
+4. ~~群名称映射管理界面~~ **外部群 chat_id 人工映射已完成（0.1.8-R1）**；遗留：同步失败退避策略、真实增量语义验证。
 5. Windows 真实桌面人工验收（外部平台配置/任务群/核验界面交互、长时间运行）。
 6. 真实发送方案设计：优先平台 API 幂等键；needs_review 常态兜底；实现 send_with_key 与执行取消。
 7. 授权服务器与客户端校验（一机一码/离线7天/防回拨）独立阶段开发。

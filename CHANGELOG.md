@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## 0.1.8-R1 开发测试版（2026-12-22）——TP-API-001-R1 真实平台只读 API 适配与职位消息生成
+
+基线：TP-API-001 收口 HEAD `ba0a312760fb302f0a3dd490d376f15fceb27030`（feature/TP-API-001-mock-platform-api，**待审核未合并**）。原分支增量开发，模拟平台与既有功能零重写。**零数据库迁移（沿用 v6）**：DPAPI 加密 Key/群映射缓存/职位消息模板均存既有 app_settings JSON 键。全量 **478 项 OK（132.471s）**＝337 基线＋57 模拟专项＋84 R1 专项（本地桩）。旧测试零删除/跳过/放宽（3 处断言按 R1 任务书 §二/§六 书面豁免）。**真实平台带 Key 验证未完成（OpenAPI JSON 与只读 Key 待用户提供），全部如实标注，未用桩结果冒充。**
+
+### 新增
+- **feat(security)**：security_store.py——Windows DPAPI（ctypes crypt32，当前用户范围）加密存储 API Key；失败回退明文＋key_encrypted=False 明示风险；解密失败返回空 Key＋key_decrypt_failed 标记，绝不返密文冒充。api_config_service 加密落盘/解密回填；set_api_mode 放开 real（须地址+Key，清游标）；新状态 real_configured/connected_verified；test_real_connection 只读探测（成功唯一升级入口，失败不升级）；legacy test_connection 语义原样保留。
+- **feat(api)**：real_api_adapter.py 占位重写——HnwbReadonlyClient（仅 GET，X-Api-Key 头不进 URL/日志/异常；401/403→AUTH、429→SERVER 限流、90002→AUTH、未知业务码保守 SERVER、超时→NETWORK、坏 JSON→FORMAT）；五接口 task_list/task_detail/group_list/group_label_list/job_info＋health_check；RealApiAdapter 分页聚合/字段映射/raw 保留/空 Key 零请求防护/supports_incremental=False（真实增量语义未验证不宣称）。sync_service._redacted_raw 修复嵌套 raw 凭据脱敏缺口（防 Key 落库）。
+- **feat(job)**：job_models.py（JobInfo 统一标准对象＋JobMessageBuilder 模板可配置，未知占位符拒绝，多职位拼接不静默丢失，缺字段"（未提供）"不虚构）；job_info_service.py（职位 ID 只认明确命名键，messages JSON 字符串递归解析，非法明确报错不猜测；/job/info 获取映射；端到端任一失败整体拒绝）；job_detail_url.py（URL 集中管理：/job/{id} 网页格式首页实测可开；/pages/jobs/detail 小程序路径 verified=False 如实标注；ID 白名单防路径注入）。
+- **feat(group)**：group_mapping_service.py——外部群 chat_id→本机企微群名人工映射（零自动关联）；群列表/标签只读缓存（app_settings 单键）；操作留痕上限 200。
+- **feat(ui)**：APP_VERSION 0.1.8-R1；PlatformQueryWorker 后台只读查询（防重叠，队列连接，关闭安全停止）；同步页 real 选项启用＋模式文案切换＋DPAPI 提示＋职位消息模板对话框；群配置页外部群标识映射区（只读拉取/7 列表/建立覆盖解除映射）；任务详情职位消息预览（只读生成不发送）；工作台连接状态四态；同步结果"[真实只读同步]"标注。
+- **test(api)**：tests/test_real_api_tp001r1.py 84 项（11 类，本地桩 ThreadingHTTPServer 仅 GET，故障注入 9 种，虚构脱敏数据）：鉴权头/错误矩阵/列表映射/同步引擎/群与标签/DPAPI/模式门控/职位 ID 解析/链接/消息/模板。3 处旧断言书面豁免（real 模式启用/空 Key 防护/选项启用）。
+
+### 测试记录（真实执行）
+- compileall 通过；A 类模拟专项 **57 项 OK**（无退化）；R1 专项 **84 项 OK（41.517s）**；全量 **478 项 OK（132.471s，EXIT=0）**。原始日志 docs/test_logs/full_regression_0.1.8-R1.log＋new_tests_0.1.8-R1.log（随 ZIP 交付，不入 Git）。
+- 首跑 82 过 2 败如实记录：①测试键名笔误（to_record 输出 created_at/updated_at）修正；②**源码真实缺陷**——_redacted_raw 不清嵌套 raw 凭据→修复后全过（修实现不放宽测试）。
+- 环境处置：本机系统代理截获环回 HTTP 致故障注入假失败→测试命令加 NO_PROXY 环回直连（未改系统设置/产品源码）。
+- windows 冒烟 **SMOKE_OK 16 张截图**（docs/ui_screenshots_0.1.8-R1/，临时演示库＋虚构数据，Key 掩码；抽查真实只读文案/映射零自动关联/预览按钮正确）。
+
+### 新增文档
+OpenAPI接口映射 / job_info字段映射表 / 职位ID解析与messages结构说明 / 职位详情页面链接验证报告 / 职位消息生成示例 / 模拟与真实功能对照表 / 已知问题与下一步建议 / 测试报告 / 冒烟日志 / 文件修改清单 / 交付报告（均 _TP-API-001-R1.md）；README/STATE 升 0.1.8-R1。
+
+### 如实记录的限制（未完成项）
+- **真实平台带 Key 调用未执行**（OpenAPI JSON＋只读 Key 待用户提供）：messages 真实脱敏样例、/job/info 真实字段、分页真实语义、/pages/jobs/detail 小程序访问方式均未验证，验收 §九.4/5/7 未闭环。
+- 公开无 Key 探测为真实证据：/openapi/ 返回 90002（网关存在）；/pages/jobs/detail 重定向回首页（非普通网页）；/job/2286 浏览器可开。
+- 真实企微发送仍禁用；exactly-once 未实现（TP-015 保留）；DPAPI 不可用时明文回退风险明示；真实增量未宣称。
+
+### 删除
+- 无文件删除、无测试删除/跳过/放宽（除 3 处书面豁免）。
+
 ## 0.1.8 开发测试版（2026-12-22）——TP-API-001 外部平台模拟 API 系统与真实接口适配架构
 
 基线：TP-UI-002 收口 HEAD `b250bcf28ac5cc3345300d0b0a16fd178fece5be`（feature/TP-UI-002-service-integration，**尚未通过审核、未合并 develop**）。新分支 `feature/TP-API-001-mock-platform-api` 增量开发，未推倒重写。**本轮零数据库迁移（沿用 v6）**：api_mode/incremental_cursor 存既有 api_config JSON 键（默认值补播幂等）。核心验收原则达成：模拟平台为独立 HTTP 服务（独立 SQLite），TaskPilot 经 urllib 真实 HTTP 请求通信（鉴权/分页/增量），**不直接调用 Mock 数组、不读取模拟服务内部数据库**。单节点 wxid 规则与发送安全机制零回退；旧 337 项测试零删除/跳过/放宽（仅 1 处窗口标题版本断言书面豁免）。全量 **394 项 OK（148.538s）**＝337 基线 + 57 真实 HTTP 专项。**hnwb.net OpenAPI 文档实测不可获取，未猜测真实接口，已正式请求提供 openapi.json。完成后仅推送功能分支，不合并 PR，待审核。**
