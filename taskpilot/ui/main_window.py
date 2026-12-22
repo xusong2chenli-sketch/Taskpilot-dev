@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
     QTableWidget,QTableWidgetItem,QMessageBox,QDialog,QFormLayout,QLineEdit,QTextEdit,QDateTimeEdit,
-    QComboBox,QSpinBox)
+    QComboBox,QSpinBox,QInputDialog)
 from PySide6.QtCore import QDateTime,QTimer,Signal
 from ..config import APP_VERSION
 from ..models import Task
@@ -10,11 +10,12 @@ from ..services.sync_service import SyncService,MockTaskAdapter
 from ..services.settings_service import SettingsService,MIN_SYNC_INTERVAL,MAX_SYNC_INTERVAL
 from ..services.account_service import AccountService,AccountRepository
 from ..services.node_service import NodeService
+from ..services.review_service import ReviewService
 from ..workers import SchedulerWorker,SyncWorker,BackgroundRunner
 
-# 状态中文显示映射（0.1.2 新增 sending/retry_wait，见状态机说明）
+# 状态中文显示映射（0.1.2 新增 sending/retry_wait；0.1.5 新增 needs_review，见状态机说明）
 STATUS_LABELS={"pending":"待发送","sending":"发送中","retry_wait":"等待重试",
-               "simulated":"已模拟发送","failed":"失败"}
+               "simulated":"已模拟发送","failed":"失败","needs_review":"待人工核验"}
 
 def status_label(status:str)->str:
     return STATUS_LABELS.get(status,status)
@@ -151,8 +152,9 @@ class NodeConfigDialog(QDialog):
         values=dlg.values()
         confirm=QMessageBox.question(self,"确认修改节点",
             f"确定将本机节点 wxid 修改为「{values['wxid']}」吗？\n\n"
-            "修改后：与新节点不匹配的待执行/等待重试任务将停止执行（置为失败，历史记录保留不删除）；"
-            "发送中的任务遵循原有执行保护，不受强制改写。",
+            "修改期间禁止启动新的发送；正在发送的任务将等待其安全完成，"
+            "等待超时仍无法确认结果的转入「待核验任务」等人工核验（不会自动重发）。\n"
+            "修改后：与新节点不匹配的待执行/等待重试任务将停止执行（置为失败，历史记录保留不删除）。",
             QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
         if confirm!=QMessageBox.Yes: return
         try:
@@ -213,6 +215,128 @@ class SendLogDialog(QDialog):
         table.resizeColumnsToContents(); layout.addWidget(table)
         close=QPushButton("关闭"); close.clicked.connect(self.accept); layout.addWidget(close)
 
+class ExecutionLogDialog(QDialog):
+    """执行记录查看（0.1.5）：任务每次实际发送的唯一执行记录与核验历史。"""
+    def __init__(self,parent,repo,task_id):
+        super().__init__(parent)
+        self.setWindowTitle(f"执行记录（任务 {task_id}）"); self.resize(900,480)
+        layout=QVBoxLayout(self)
+        hint=QLabel("每次实际发送对应唯一执行记录（任务ID+执行序号幂等防重）。本轮均为模拟发送；"
+                    "真实发送结果不确定时进入待人工核验，绝不自动重发。")
+        hint.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:8px"); layout.addWidget(hint)
+        execs=repo.list_executions(task_id)
+        table=QTableWidget(len(execs),9)
+        table.setHorizontalHeaderLabels(["执行ID","任务ID","外部任务ID","执行次数","节点wxid","节点版本",
+                                         "状态","详情","开始时间"])
+        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        exec_status={"authorized":"已授权","sending":"发送中","succeeded":"已成功",
+                     "failed":"已失败","needs_review":"待人工核验","aborted":"已中止",
+                     "simulated":"已模拟发送","retry_wait":"等待重试"}
+        for i,e in enumerate(execs):
+            values=[e["id"],e["task_id"],e["external_task_id"] or "-",e["attempt"],e["node_wxid"],
+                    e["node_version"],exec_status.get(e["status"],e["status"]),e["detail"],e["started_at"]]
+            for j,v in enumerate(values): table.setItem(i,j,QTableWidgetItem(str(v if v is not None else "")))
+        table.resizeColumnsToContents(); layout.addWidget(table)
+        reviews=repo.list_review_logs(task_id)
+        layout.addWidget(QLabel(f"人工核验记录（{len(reviews)} 条，含时间/操作/结果/原因）"))
+        rtable=QTableWidget(len(reviews),5)
+        rtable.setHorizontalHeaderLabels(["核验ID","操作","结果","原因","时间"])
+        rtable.setEditTriggers(QTableWidget.NoEditTriggers)
+        action_labels={"confirm_sent":"确认已发送","confirm_not_sent":"确认未发送并重新入队"}
+        for i,r in enumerate(reviews):
+            values=[r["id"],action_labels.get(r["action"],r["action"]),r["result"],r["reason"],r["created_at"]]
+            for j,v in enumerate(values): rtable.setItem(i,j,QTableWidgetItem(str(v if v is not None else "")))
+        rtable.resizeColumnsToContents(); layout.addWidget(rtable)
+        close=QPushButton("关闭"); close.clicked.connect(self.accept); layout.addWidget(close)
+
+class ReviewDialog(QDialog):
+    """待核验任务管理（0.1.5 P1）。
+
+    显示 8 列：任务ID/外部任务ID/节点wxid/群名称/计划发送时间/最近执行时间/
+    最后错误或不确定原因/当前核验状态。
+    操作：确认已发送（记成功不重发）、确认未发送并重新入队、查看执行日志。
+    所有人工操作均二次确认 + 必填核验原因，服务层单事务写核验日志。
+    """
+    def __init__(self,parent,repo):
+        super().__init__(parent); self.repo=repo; self.review=ReviewService(repo)
+        self.setWindowTitle("待核验任务管理"); self.resize(1080,520)
+        layout=QVBoxLayout(self)
+        hint=QLabel("以下任务的实际发送结果无法确认（执行超时/异常中断/节点修改等待超时）。"
+                    "调度器不会自动重发；请人工核实企业微信客户端后选择处理方式。"
+                    "宁可等待核验，也不冒险重复发送。")
+        hint.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:8px"); layout.addWidget(hint)
+        self.table=QTableWidget(0,8)
+        self.table.setHorizontalHeaderLabels(["任务ID","外部任务ID","节点wxid","群名称","计划发送时间",
+                                              "最近执行时间","最后错误/不确定原因","核验状态"])
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        layout.addWidget(self.table)
+        bar=QHBoxLayout()
+        for label,slot in [("确认已发送",self.confirm_sent),("确认未发送并重新入队",self.confirm_not_sent),
+                           ("查看执行日志",self.view_logs),("刷新",self.refresh),("关闭",self.accept)]:
+            b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        layout.addLayout(bar); self.refresh()
+    def refresh(self):
+        rows=self.review.list_pending()
+        self.table.setRowCount(len(rows))
+        for i,row in enumerate(rows):
+            reason=row.get("review_reason") or row.get("last_error") or ""
+            values=[row["id"],row.get("external_task_id") or "-",row["wxid"],row["group_name"],
+                    row["scheduled_at"],row.get("last_execution_at") or "-",reason,"待人工核验"]
+            for j,v in enumerate(values):
+                self.table.setItem(i,j,QTableWidgetItem(str(v if v is not None else "")))
+        self.table.resizeColumnsToContents()
+    def selected_id(self):
+        r=self.table.currentRow()
+        return int(self.table.item(r,0).text()) if r>=0 and self.table.item(r,0) else None
+    def _ask_reason(self,title,prompt):
+        reason,ok=QInputDialog.getText(self,title,prompt)
+        if not ok: return None
+        reason=reason.strip()
+        if not reason:
+            QMessageBox.warning(self,"原因必填","核验原因不能为空：请填写核实依据（将写入核验日志）。")
+            return None
+        return reason
+    def confirm_sent(self):
+        tid=self.selected_id()
+        if not tid:
+            QMessageBox.information(self,"请先选择","请先选中一条待核验任务。"); return
+        if QMessageBox.question(self,"二次确认：确认已发送",
+            f"确定任务 {tid} 的消息【已经发送成功】吗？\n\n"
+            "确认后记录成功结果（终态），程序不会再发送该任务。\n"
+            "请务必先在企业微信客户端核实消息确实已发出。",
+            QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+        reason=self._ask_reason("确认已发送","请填写核验原因（例如：已在企业微信客户端看到该消息）：")
+        if reason is None: return
+        try:
+            ok=self.review.confirm_sent(tid,reason)
+            if ok: QMessageBox.information(self,"核验完成",f"任务 {tid} 已确认发送成功，记录终态，不再重发。")
+            else: QMessageBox.warning(self,"状态已变化",f"任务 {tid} 已不处于待核验状态（可能已被处理），请刷新。")
+            self.refresh()
+        except Exception as e: QMessageBox.warning(self,"核验失败",str(e))
+    def confirm_not_sent(self):
+        tid=self.selected_id()
+        if not tid:
+            QMessageBox.information(self,"请先选择","请先选中一条待核验任务。"); return
+        if QMessageBox.question(self,"二次确认：确认未发送",
+            f"确定任务 {tid} 的消息【没有发送出去】吗？\n\n"
+            "确认后任务重新入队，将按正常调度再次执行（仍须与本机节点 wxid 精确匹配）。\n"
+            "请务必先在企业微信客户端核实消息确实未发出，避免重复发送。",
+            QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+        reason=self._ask_reason("确认未发送","请填写核验原因（例如：已在企业微信客户端确认无该消息）：")
+        if reason is None: return
+        try:
+            ok=self.review.confirm_not_sent(tid,reason)
+            if ok: QMessageBox.information(self,"核验完成",f"任务 {tid} 已确认未发送，重新入队等待执行。")
+            else: QMessageBox.warning(self,"状态已变化",f"任务 {tid} 已不处于待核验状态（可能已被处理），请刷新。")
+            self.refresh()
+        except Exception as e: QMessageBox.warning(self,"核验失败",str(e))
+    def view_logs(self):
+        tid=self.selected_id()
+        if not tid:
+            QMessageBox.information(self,"请先选择","请先选中一条待核验任务。"); return
+        ExecutionLogDialog(self,self.repo,tid).exec()
+
 class SettingsDialog(QDialog):
     """同步间隔与失败重试设置（写入 app_settings，立即生效）。"""
     def __init__(self,parent,settings:SettingsService):
@@ -262,7 +386,7 @@ class MainWindow(QMainWindow):
         bar=QHBoxLayout()
         for label,slot in [("新增任务",self.add_task),("编辑任务",self.edit_task),("删除任务",self.delete_task),
                            ("模拟同步",self.manual_sync),("刷新",self.refresh),("节点配置",self.open_node_config),
-                           ("发送日志",self.open_logs),("同步设置",self.open_settings)]:
+                           ("待核验任务",self.open_review),("发送日志",self.open_logs),("同步设置",self.open_settings)]:
             b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
         layout.addLayout(bar)
         # 筛选行：状态下拉 + 群名称搜索 + wxid 搜索
@@ -377,6 +501,10 @@ class MainWindow(QMainWindow):
         NodeConfigDialog(self,self.node_service).exec()
         # 节点可能被配置/修改/确认：刷新状态提示与任务列表（不匹配任务已被服务层清扫）
         self._update_node_status(); self.refresh()
+    def open_review(self):
+        """0.1.5：待核验任务管理入口（needs_review 人工核验闭环）。"""
+        ReviewDialog(self,self.repo).exec()
+        self.refresh()  # 核验可能改变任务状态（重新入队/确认成功）
     def open_logs(self):
         SendLogDialog(self,self.repo,self.selected_id()).exec()
     def open_settings(self):
