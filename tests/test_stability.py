@@ -185,7 +185,9 @@ class RecoveryAtomicityTests(BaseCase):
         self._remove_fault_trigger()
         sched.run_due(now=NOW)  # 故障解除后同一任务被正常接管
         row = self.repo.get(tid)
-        self.assertEqual(row["status"], "retry_wait")
+        # 0.1.5 适配（豁免表 A 类）：超时不确定结果接管为 needs_review（原 retry_wait），
+        # 任务书 P0 禁止自动重发；故障回滚语义断言不变。
+        self.assertEqual(row["status"], "needs_review")
         self.assertEqual(len(self.repo.list_send_logs(tid)), 1)
 
     def test_default_no_log_keeps_legacy_behavior(self):

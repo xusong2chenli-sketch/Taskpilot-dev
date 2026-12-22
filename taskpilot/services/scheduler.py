@@ -1,17 +1,26 @@
-"""任务调度器（0.1.2 状态机版）。
+"""任务调度器（0.1.5 发送安全版）。
 
 状态流转（详见 docs/数据库迁移与状态机说明.md）：
-    pending ──原子认领──▶ sending ──成功──▶ simulated（终态）
-    retry_wait ──到期认领──▶ sending ──可重试失败且未达上限──▶ retry_wait
+    pending ──原子认领+发送授权──▶ sending ──成功──▶ simulated（终态）
+    retry_wait ──到期认领+授权──▶ sending ──可重试失败且未达上限──▶ retry_wait
     sending ──不可重试错误/达重试上限──▶ failed（终态，记 last_error）
-    sending ──认领超时（崩溃遗留）──▶ 恢复扫描接管 → retry_wait 或 failed
+    sending ──认领超时（崩溃遗留，结果不确定）──▶ needs_review（等人工核验）
+    needs_review ──人工确认已发送──▶ simulated（终态，不重发）
+    needs_review ──人工确认未发送──▶ pending（重新入队）
 
-一致性保证：
+一致性保证（0.1.5）：
 - 认领为单条条件 UPDATE（SQLite 写锁串行化），多实例/多线程只有一个认领成功；
-- 终态更新与发送日志写入同一事务（finalize_task），并以认领凭据做条件校验，
-  任务被超时恢复接管后旧执行流程无法覆盖新状态；
-- 语义为 at-least-once：发送成功后、置终态前崩溃仍可能重发（模拟发送无害，
-  接入真实发送前必须实现幂等确认，见已知问题清单）。
+- 发送前必须取得统一发送授权（SendAuthorizationService）：单事务内检查节点
+  修改锁、节点快照+版本标识、wxid 精确匹配，创建唯一执行记录与租约；
+  UNIQUE(task_id,attempt) 保证重复调度不产生重复授权（本地幂等基础）；
+- 终态更新/发送日志/执行记录/租约释放同一事务（finalize_task 扩展），
+  以认领凭据做条件校验，被恢复接管后旧执行流程无法覆盖新状态；
+- 超时 sending 一律转 needs_review，绝不自动重发：真实发送可能已发出但
+  未记录成功，宁可等待人工核验也不冒险重复发送（任务书最终原则）；
+- needs_review 不被 due/retry_ready/claim 任何路径领取，只能人工核验流转。
+
+边界：本轮仍为模拟发送。本地幂等基础不等于端到端 exactly-once；
+真实发送结果不确定时仍需人工核验（见 sender.IdempotentSenderAdapter）。
 
 超时说明：本轮实现的是"认领超时检测与恢复"（claimed_at 超过阈值视为执行方
 已崩溃/失联）；执行中主动中断未实现（模拟发送毫秒级完成，无此需求）。
@@ -21,6 +30,7 @@ from datetime import datetime, timedelta
 from ..repository import TaskRepository
 from .account_service import AccountRepository, AccountService
 from .node_service import NodeService
+from .send_authorization import SendAuthorizationService
 from .sender import GuardedSender, MockWeComSender
 from .settings_service import SettingsService
 
@@ -47,36 +57,33 @@ class TaskScheduler:
         # 0.1.4：默认发送器为 GuardedSender（发送入口最后一道节点校验，P0-06）
         self.sender = sender or GuardedSender(MockWeComSender(), self.node)
         self.settings = settings or SettingsService(repo)
+        # 0.1.5：统一发送授权（节点快照+版本+租约+幂等执行记录）
+        self.auth = SendAuthorizationService(repo.db)
         self._running = False  # 防重入守卫：同一实例上一轮未结束时跳过本轮
 
     # ---- 崩溃恢复：认领超时的 sending 任务 ----
     def recover_stale(self, now_dt: datetime) -> int:
-        """把认领超时（执行方崩溃/异常退出遗留）的 sending 任务接管为
-        retry_wait（未达重试上限）或 failed（已达上限）。返回接管数量。"""
+        """把认领超时（执行方崩溃/异常退出遗留）的 sending 任务接管为 needs_review。
+
+        0.1.5（任务书 P0）：超时任务的实际发送结果无法确认——消息可能已成功
+        发出但程序在记录成功前崩溃。一律转 needs_review 等待人工核验，
+        绝不自动恢复为 retry_wait/failed 后重发。恢复同事务联动执行记录
+        置 needs_review、活跃租约释放、恢复日志写入。返回接管数量。"""
         timeout = self.settings.get_claim_timeout()
         cutoff = (now_dt - timedelta(seconds=timeout)).strftime(SCHEDULED_AT_FORMAT)
-        max_retries = self.settings.get_max_retries()
-        backoff = self.settings.get_retry_backoff()
+        # 崩溃遗留的节点修改锁一并清理（持有超时说明修改方已崩溃）
+        self.auth.cleanup_stale_lock(now_dt, timeout)
         recovered = 0
         for task in self.repo.stale_sending(cutoff):
             token = task["claimed_at"]
-            reason = "执行超时或异常中断（认领超时，已由恢复扫描接管）"
-            retry_count = task["retry_count"] or 0
-            if retry_count < max_retries:
-                next_at = (now_dt + timedelta(seconds=backoff * (retry_count + 1))).strftime(SCHEDULED_AT_FORMAT)
-                # 0.1.3：恢复状态与恢复日志同事务原子写入（log_detail），全成全回滚
-                ok = self.repo.recover_stale_task(task["id"], token, "retry_wait",
-                                                  next_retry_at=next_at, last_error=reason,
-                                                  retry_increment=True, log_detail=reason)
-                new_status = "retry_wait"
-            else:
-                ok = self.repo.recover_stale_task(task["id"], token, "failed",
-                                                  last_error=reason, retry_increment=False,
-                                                  log_detail=reason)
-                new_status = "failed"
+            reason = ("执行超时或异常中断（认领超时），实际发送结果无法确认，"
+                      "已转人工核验；确认未发送后方可重新入队")
+            ok = self.repo.recover_stale_task(task["id"], token, "needs_review",
+                                              last_error=reason, retry_increment=False,
+                                              log_detail=reason, review_reason=reason)
             if ok:
                 recovered += 1
-                logger.warning("任务 %s 认领超时，恢复为 %s（retry_count=%s）", task["id"], new_status, retry_count)
+                logger.warning("任务 %s 认领超时，转 needs_review 等待人工核验（不自动重发）", task["id"])
         return recovered
 
     def run_due(self, now=None):
@@ -127,11 +134,39 @@ class TaskScheduler:
                                      "simulated": True, "status": "failed"})
                     continue
 
-                # ⑤ 模拟发送（当前仅 MockWeComSender，未接入真实企业微信）
-                result = self.sender.send(row["wxid"], row["group_name"], row["message"])
+                # ⑤ 0.1.5 统一发送授权：单事务内检查节点修改锁+节点快照/版本+
+                #    wxid 精确匹配，创建唯一执行记录与租约（幂等防重）。
+                #    授权与节点修改由 SQLite 写锁串行化，竞态窗口消除。
+                ok, reason, grant = self.auth.authorize(task_id, token, attempt, row["wxid"])
+                if not ok:
+                    self.repo.finalize_task(task_id, token, "failed", success=False,
+                                            detail=reason, attempt=attempt, last_error=reason)
+                    logger.error("任务 %s 发送授权被拒绝：%s", task_id, reason)
+                    outcomes.append({"task_id": task_id, "success": False, "detail": reason,
+                                     "simulated": True, "status": "failed"})
+                    continue
+
+                # ⑥ 模拟发送（当前仅 MockWeComSender，未接入真实企业微信）。
+                #    异常安全：任何异常都释放租约；发送器抛异常视为结果不确定
+                #    → needs_review（可能已发出但未记录，宁可核验不冒险重发）。
+                self.auth.mark_sending(grant["execution_id"])
+                try:
+                    result = self.sender.send(row["wxid"], row["group_name"], row["message"])
+                except Exception as exc:  # noqa: BLE001 —— 发送器异常必须兜底释放授权
+                    reason = f"发送器异常，实际发送结果不确定：{exc}；已转人工核验"
+                    logger.exception("任务 %s 发送异常，转人工核验", task_id)
+                    self.repo.finalize_task(task_id, token, "needs_review", success=False,
+                                            detail=reason, attempt=attempt, last_error=reason,
+                                            execution_id=grant["execution_id"],
+                                            execution_status="needs_review",
+                                            lease_id=grant["lease_id"], lease_reason="aborted_exception",
+                                            review_reason=reason)
+                    outcomes.append({"task_id": task_id, "success": False, "detail": reason,
+                                     "simulated": True, "status": "needs_review"})
+                    continue
                 detail = result.detail
 
-                # ⑥ 终态事务：状态 + 日志同事务提交，凭据条件防覆盖
+                # ⑦ 终态事务：任务状态+日志+执行记录+租约释放同事务提交，凭据条件防覆盖
                 # last_error 记录发送器原始失败原因
                 if result.success:
                     status, next_at, last_error, incr = "simulated", None, None, False
@@ -143,12 +178,18 @@ class TaskScheduler:
                 finalized = self.repo.finalize_task(task_id, token, status, success=result.success,
                                                     detail=detail, simulated=result.simulated,
                                                     attempt=attempt, next_retry_at=next_at,
-                                                    last_error=last_error, retry_increment=incr)
+                                                    last_error=last_error, retry_increment=incr,
+                                                    execution_id=grant["execution_id"],
+                                                    execution_status=status,
+                                                    lease_id=grant["lease_id"])
                 if not finalized:
+                    # 已被恢复扫描/节点修改接管：兜底释放在途记录（条件更新，不覆盖新状态）
+                    self.auth.release_abandoned(grant["execution_id"], grant["lease_id"],
+                                                "终态写入失败（任务已被接管），释放授权")
                     logger.warning("任务 %s 终态写入失败（已被恢复扫描接管），丢弃本次结果", task_id)
                     continue
-                logger.info("任务 %s 执行完成：status=%s attempt=%s simulated=%s",
-                            task_id, status, attempt, result.simulated)
+                logger.info("任务 %s 执行完成：status=%s attempt=%s simulated=%s execution=%s",
+                            task_id, status, attempt, result.simulated, grant["execution_id"])
                 outcomes.append({"task_id": task_id, "success": result.success, "detail": detail,
                                  "simulated": result.simulated, "status": status})
             return outcomes

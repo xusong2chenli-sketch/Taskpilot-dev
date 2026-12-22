@@ -114,19 +114,37 @@ class TaskRepository:
     def finalize_task(self, task_id: int, claim_token: str, status: str,
                       success: bool, detail: str, simulated: bool = True,
                       attempt: Optional[int] = None, next_retry_at: Optional[str] = None,
-                      last_error: Optional[str] = None, retry_increment: bool = False) -> bool:
+                      last_error: Optional[str] = None, retry_increment: bool = False,
+                      execution_id: Optional[int] = None, execution_status: Optional[str] = None,
+                      lease_id: Optional[int] = None, lease_reason: str = "finished",
+                      review_reason: Optional[str] = None) -> bool:
         """终态事务：状态更新与发送日志写入在同一事务提交，保证一致性。
         条件 WHERE status='sending' AND claimed_at=凭据：任务被超时恢复接管后，
-        旧执行流程的 finalize 失败（返回 False），不会覆盖新状态。"""
+        旧执行流程的 finalize 失败（返回 False），不会覆盖新状态。
+
+        0.1.5：传入 execution_id 时，同事务联动执行记录终态与租约释放
+        （任务状态/发送日志/执行记录/租约四者事务一致）；不传保持旧行为。"""
         with self.db.transaction() as c:
             cur = c.execute("""UPDATE tasks SET status=?, next_retry_at=?, last_error=?,
-                    retry_count=retry_count+?, claimed_at=NULL, updated_at=CURRENT_TIMESTAMP
+                    retry_count=retry_count+?, claimed_at=NULL, review_reason=?, updated_at=CURRENT_TIMESTAMP
                 WHERE id=? AND status='sending' AND claimed_at=?""",
-                (status, next_retry_at, last_error, 1 if retry_increment else 0, task_id, claim_token))
+                (status, next_retry_at, last_error, 1 if retry_increment else 0,
+                 review_reason, task_id, claim_token))
             if cur.rowcount == 0:
                 return False
-            c.execute("INSERT INTO send_logs(task_id,success,detail,simulated,attempt) VALUES(?,?,?,?,?)",
-                      (task_id, int(success), detail, int(simulated), attempt))
+            external_id = None
+            if execution_id is not None:
+                row = c.execute("SELECT external_task_id FROM tasks WHERE id=?", (task_id,)).fetchone()
+                external_id = row["external_task_id"] if row else None
+                c.execute("""UPDATE send_executions SET status=?, detail=?, simulated=?,
+                        finished_at=CURRENT_TIMESTAMP WHERE id=?""",
+                          (execution_status or status, detail, int(simulated), execution_id))
+                if lease_id is not None:
+                    c.execute("""UPDATE send_leases SET released_at=CURRENT_TIMESTAMP, release_reason=?
+                        WHERE id=? AND released_at IS NULL""", (lease_reason, lease_id))
+            c.execute("""INSERT INTO send_logs(task_id,success,detail,simulated,attempt,execution_id,external_task_id)
+                VALUES(?,?,?,?,?,?,?)""",
+                      (task_id, int(success), detail, int(simulated), attempt, execution_id, external_id))
             return True
 
     def stale_sending(self, cutoff_str: str) -> list[dict]:
@@ -138,25 +156,47 @@ class TaskRepository:
 
     def recover_stale_task(self, task_id: int, claim_token: str, status: str,
                            next_retry_at: Optional[str] = None, last_error: Optional[str] = None,
-                           retry_increment: bool = True, log_detail: Optional[str] = None) -> bool:
-        """恢复接管：仅当任务仍是同一凭据的 sending 时置为 retry_wait/failed（条件更新原子）。
+                           retry_increment: bool = True, log_detail: Optional[str] = None,
+                           review_reason: Optional[str] = None) -> bool:
+        """恢复接管：仅当任务仍是同一凭据的 sending 时置为目标状态（条件更新原子）。
 
         0.1.3 原子化：传入 log_detail 时，状态/重试次数/下次重试时间/清凭据与恢复日志
         在同一事务内完成，任一失败整体回滚（attempt=恢复前 retry_count+1）。
-        不传 log_detail 保持旧行为（不写日志），兼容既有调用与测试。"""
+        不传 log_detail 保持旧行为（不写日志），兼容既有调用与测试。
+
+        0.1.5：status='needs_review' 时同事务联动——执行记录置 needs_review、
+        活跃租约释放（aborted）、review_reason 写入任务；结果不确定的任务
+        绝不自动回到发送队列，等待人工核验。"""
         with self.db.transaction() as c:
             cur = c.execute("""UPDATE tasks SET status=?, next_retry_at=?, last_error=?,
-                    retry_count=retry_count+?, claimed_at=NULL, updated_at=CURRENT_TIMESTAMP
+                    retry_count=retry_count+?, claimed_at=NULL, review_reason=?, updated_at=CURRENT_TIMESTAMP
                 WHERE id=? AND status='sending' AND claimed_at=?""",
-                (status, next_retry_at, last_error, 1 if retry_increment else 0, task_id, claim_token))
+                (status, next_retry_at, last_error, 1 if retry_increment else 0,
+                 review_reason, task_id, claim_token))
             if cur.rowcount == 0:
                 return False
+            execution_id = None
+            external_id = None
+            if status == "needs_review":
+                row = c.execute("SELECT external_task_id FROM tasks WHERE id=?", (task_id,)).fetchone()
+                external_id = row["external_task_id"] if row else None
+                ex = c.execute("""SELECT id FROM send_executions
+                    WHERE task_id=? AND status IN ('authorized','sending')""", (task_id,)).fetchone()
+                if ex is not None:
+                    execution_id = ex["id"]
+                    c.execute("""UPDATE send_executions SET status='needs_review', detail=?,
+                        finished_at=CURRENT_TIMESTAMP WHERE id=?""",
+                              (review_reason or last_error or "执行超时，结果不确定", execution_id))
+                c.execute("""UPDATE send_leases SET released_at=CURRENT_TIMESTAMP,
+                    release_reason='aborted_stale_recovery' WHERE task_id=? AND released_at IS NULL""",
+                          (task_id,))
             if log_detail is not None:
                 row = c.execute("SELECT retry_count FROM tasks WHERE id=?", (task_id,)).fetchone()
                 post_count = row["retry_count"] or 0
                 attempt = post_count if retry_increment else post_count + 1
-                c.execute("INSERT INTO send_logs(task_id,success,detail,simulated,attempt) VALUES(?,?,?,?,?)",
-                          (task_id, 0, log_detail, 1, attempt))
+                c.execute("""INSERT INTO send_logs(task_id,success,detail,simulated,attempt,execution_id,external_task_id)
+                    VALUES(?,?,?,?,?,?,?)""",
+                          (task_id, 0, log_detail, 1, attempt, execution_id, external_id))
             return True
 
     def retry_ready_tasks(self, now_str: str) -> list[dict]:
@@ -164,6 +204,40 @@ class TaskRepository:
         with self.db.transaction() as c:
             rows = c.execute("""SELECT * FROM tasks WHERE status='retry_wait'
                 AND next_retry_at IS NOT NULL AND next_retry_at<=? ORDER BY next_retry_at,id""", (now_str,)).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---- 0.1.5 发送执行记录 / 租约 / 核验日志（数据层查询） ----
+
+    def list_executions(self, task_id: int) -> list[dict]:
+        """任务的全部执行记录（按执行序号），供日志追溯与核验界面。"""
+        with self.db.transaction() as c:
+            rows = c.execute("SELECT * FROM send_executions WHERE task_id=? ORDER BY attempt,id",
+                             (task_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def latest_execution(self, task_id: int) -> Optional[dict]:
+        with self.db.transaction() as c:
+            row = c.execute("""SELECT * FROM send_executions WHERE task_id=?
+                ORDER BY attempt DESC, id DESC LIMIT 1""", (task_id,)).fetchone()
+        return dict(row) if row else None
+
+    def latest_execution_time(self, task_id: int) -> Optional[str]:
+        """任务最近一次实际执行开始时间（无执行记录返回 None）。"""
+        ex = self.latest_execution(task_id)
+        return ex["started_at"] if ex else None
+
+    def active_lease_count(self) -> int:
+        """当前活跃租约数（released_at IS NULL）。节点修改前必须等待清零或转核验。"""
+        with self.db.transaction() as c:
+            row = c.execute("SELECT COUNT(*) AS n FROM send_leases WHERE released_at IS NULL").fetchone()
+        return int(row["n"])
+
+    def list_review_logs(self, task_id: Optional[int] = None) -> list[dict]:
+        with self.db.transaction() as c:
+            if task_id is None:
+                rows = c.execute("SELECT * FROM review_logs ORDER BY id").fetchall()
+            else:
+                rows = c.execute("SELECT * FROM review_logs WHERE task_id=? ORDER BY id", (task_id,)).fetchall()
         return [dict(r) for r in rows]
 
     def get_setting(self, key: str) -> Optional[str]:

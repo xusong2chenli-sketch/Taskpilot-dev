@@ -1,8 +1,32 @@
 import logging
+from abc import ABC, abstractmethod
 
 from ..models import SendResult
 
 logger = logging.getLogger(__name__)
+
+class IdempotentSenderAdapter(ABC):
+    """真实发送适配器幂等接口（0.1.5 设计，本轮不实现真实发送）。
+
+    接入真实企业微信/外部平台时，适配器必须实现本接口：
+    - idempotency_key 由调度器统一生成（external_task_id#attempt），
+      同一 key 的重复调用不得产生第二次实际发送；
+    - 适配器须先向平台查询该 key 的既有发送结果（平台侧幂等确认），
+      已存在成功记录 → 直接返回成功，不再发送；
+    - 平台无法确认结果（超时/断连/崩溃后状态未知）→ 返回
+      SendResult(success=False, detail=..., retryable=False) 并由调度层
+      转 needs_review 人工核验，绝不盲目重发。
+
+    边界声明：鼠标键盘模拟发送无法向平台做幂等确认，不能声称端到端
+    exactly-once；本地执行记录/租约只是幂等保护基础，真实发送结果
+    不确定时仍需人工核验（任务书 P0 要求）。
+    """
+
+    @abstractmethod
+    def send_with_key(self, idempotency_key: str, wxid: str,
+                      group_name: str, message: str) -> SendResult:
+        """以幂等键发送：同键重复调用不重复发送；结果不确定时明确标注。"""
+        raise NotImplementedError
 
 class MockWeComSender:
     """安全模拟发送器：仅返回模拟结果，不控制鼠标键盘，不连接企业微信。

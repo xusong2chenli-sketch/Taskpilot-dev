@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Optional
 
 from ..database import Database
-from ..migrations import NODE_CONFIG_KEY, NODE_CHANGE_LOG_KEY
+from ..migrations import NODE_CONFIG_KEY, NODE_CHANGE_LOG_KEY, NODE_CHANGE_LOCK_KEY
 from .account_service import AccountRepository, AccountService
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,11 @@ STATE_PENDING = "pending_confirm"
 
 def _now_str() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+def _change_lock_exists(conn) -> bool:
+    """节点修改锁是否存在（存在即修改进行中，发送授权/其他修改一律拒绝）。"""
+    return conn.execute("SELECT 1 FROM app_settings WHERE key=?",
+                        (NODE_CHANGE_LOCK_KEY,)).fetchone() is not None
 
 def normalize_wxid(wxid) -> str:
     """节点/任务 wxid 规范化：仅去除首尾空格；None→空串。不做大小写等任何转换。"""
@@ -47,18 +52,25 @@ class NodeService:
     # ---- 读取 ----
 
     def get_node(self) -> dict:
-        """当前节点配置 {wxid, state, configured_at}；键缺失时视为未配置（防御）。"""
+        """当前节点配置 {wxid, state, configured_at, version}；键缺失时视为未配置（防御）。
+
+        0.1.5：version 为节点版本标识（发送授权快照与租约携带），每次节点
+        配置/变更/确认递增；旧数据无 version 字段视为 1（v4 迁移已补值）。"""
         with self.db.transaction() as c:
             row = c.execute("SELECT value FROM app_settings WHERE key=?", (NODE_CONFIG_KEY,)).fetchone()
         if row is None:
-            return {"wxid": "", "state": STATE_UNCONFIGURED, "configured_at": None}
+            return {"wxid": "", "state": STATE_UNCONFIGURED, "configured_at": None, "version": 0}
         try:
             data = json.loads(row["value"])
         except (ValueError, TypeError):
             logger.error("node_config 值损坏，按未配置处理")
-            return {"wxid": "", "state": STATE_UNCONFIGURED, "configured_at": None}
+            return {"wxid": "", "state": STATE_UNCONFIGURED, "configured_at": None, "version": 0}
+        try:
+            version = int(data.get("version") or 1)
+        except (ValueError, TypeError):
+            version = 1
         return {"wxid": data.get("wxid") or "", "state": data.get("state") or STATE_UNCONFIGURED,
-                "configured_at": data.get("configured_at")}
+                "configured_at": data.get("configured_at"), "version": version}
 
     def is_active(self) -> bool:
         """节点处于有效可执行状态：已配置且 wxid 非空。"""
@@ -93,24 +105,6 @@ class NodeService:
 
     # ---- 配置写入（原子） ----
 
-    def _write_config(self, conn, wxid: str, state: str, operation: str,
-                      from_wxid: Optional[str], detail: str) -> None:
-        """同一事务内写 node_config + 追加变更日志（调用方保证 conn 在事务中）。"""
-        config = {"wxid": wxid, "state": state, "configured_at": _now_str() if wxid else None}
-        conn.execute("""INSERT INTO app_settings(key,value) VALUES(?,?)
-            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
-                     (NODE_CONFIG_KEY, json.dumps(config, ensure_ascii=False)))
-        row = conn.execute("SELECT value FROM app_settings WHERE key=?", (NODE_CHANGE_LOG_KEY,)).fetchone()
-        try:
-            entries = json.loads(row["value"]) if row else []
-        except (ValueError, TypeError):
-            entries = []
-        entries.append({"time": _now_str(), "operation": operation, "from_wxid": from_wxid,
-                        "to_wxid": wxid or None, "result": state, "detail": detail})
-        conn.execute("""INSERT INTO app_settings(key,value) VALUES(?,?)
-            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
-                     (NODE_CHANGE_LOG_KEY, json.dumps(entries, ensure_ascii=False)))
-
     def configure(self, wxid: str, display_name: str = "", note: str = "") -> dict:
         """首次配置唯一节点（仅未配置状态允许）。已配置须走 change_node（二次确认语义）。
 
@@ -124,8 +118,11 @@ class NodeService:
             raise ValueError("存在多个历史账号待确认，请先选定唯一节点，不能直接新增配置")
         if node["state"] == STATE_CONFIGURED:
             raise ValueError(f"本机已配置节点 {node['wxid']}；一台电脑只允许一个节点，如需更换请使用修改节点功能")
-        config = {"wxid": wxid, "state": STATE_CONFIGURED, "configured_at": _now_str()}
+        config = {"wxid": wxid, "state": STATE_CONFIGURED, "configured_at": _now_str(),
+                  "version": node["version"] + 1}
         with self.db.transaction() as c:
+            if _change_lock_exists(c):
+                raise ValueError("节点修改正在进行中，本次配置被拒绝（并发协调保护），请稍后重试")
             cur = c.execute("""UPDATE app_settings SET value=?,updated_at=CURRENT_TIMESTAMP
                 WHERE key=? AND json_extract(value,'$.state')='unconfigured'""",
                             (json.dumps(config, ensure_ascii=False), NODE_CONFIG_KEY))
@@ -156,11 +153,18 @@ class NodeService:
             ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
                      (NODE_CHANGE_LOG_KEY, json.dumps(entries, ensure_ascii=False)))
 
-    def change_node(self, new_wxid: str, display_name: str = "", note: str = "") -> dict:
-        """修改节点 wxid（UI 层负责二次确认）。单事务写配置+日志，随后清扫不匹配未完成任务。
+    def change_node(self, new_wxid: str, display_name: str = "", note: str = "",
+                    lease_wait_seconds: Optional[float] = None) -> dict:
+        """修改节点 wxid（UI 层负责二次确认）。0.1.5 并发协调流程：
 
-        清扫为单条条件 UPDATE：仅 pending/retry_wait 且 wxid 不匹配（含空/NULL/空格）→ failed；
-        绝不触碰 sending（原状态机并发保护）与已完成任务；不删除任何历史记录。
+        ① 事务A 条件插入 node_change_lock（已存在→拒绝，修改互斥）；
+           加锁后发送授权拒绝启动新发送（修改期间禁止新发送）。
+        ② 等待活跃发送租约清零（在途任务安全完成，finalize 同事务释放租约）；
+           等待超时仍未完成的在途任务 → needs_review（结果不确定，宁可核验不冒险），
+           执行记录/租约同事务转核验并释放。
+        ③ 事务B 单事务写新配置（version+1）+档案停用/启用+清扫不匹配
+           pending/retry_wait → failed（原语义保留）+删除修改锁。
+        绝不触碰已终态任务；不删除任何历史任务与发送日志。
         """
         new_wxid = normalize_wxid(new_wxid)
         if not new_wxid:
@@ -171,27 +175,60 @@ class NodeService:
         if node["state"] != STATE_CONFIGURED:
             raise ValueError("本机尚未配置节点，请先完成首次配置")
         old_wxid = node["wxid"]
+        # ① 修改互斥锁（条件 INSERT：并发修改只有一个成功）
+        lock = {"started_at": _now_str(), "from_wxid": old_wxid, "to_wxid": new_wxid}
         with self.db.transaction() as c:
-            self._write_config(c, new_wxid, STATE_CONFIGURED, "修改节点", old_wxid,
-                               "用户修改唯一节点 wxid（已二次确认）")
-            existing = c.execute("SELECT id FROM wx_accounts WHERE wxid=?", (new_wxid,)).fetchone()
-            if existing:
-                c.execute("""UPDATE wx_accounts SET display_name=?,note=?,enabled=1,
-                    updated_at=CURRENT_TIMESTAMP WHERE id=?""",
-                          (display_name.strip(), note.strip(), existing["id"]))
-            else:
-                c.execute("""INSERT INTO wx_accounts(wxid,display_name,enabled,note,instance_tag)
-                    VALUES(?,?,1,?,'')""", (new_wxid, display_name.strip(), note.strip()))
-            # 旧节点档案停用保留（不删除）；新节点启用
-            c.execute("UPDATE wx_accounts SET enabled=0,updated_at=CURRENT_TIMESTAMP WHERE wxid!=?", (new_wxid,))
-            # 原子清扫：不匹配的未完成任务 → failed（sending/终态不受影响）
-            reason = f"节点已变更（{old_wxid} → {new_wxid}），任务 wxid 与新节点不匹配，停止执行"
-            cur = c.execute("""UPDATE tasks SET status='failed', last_error=?, updated_at=CURRENT_TIMESTAMP
-                WHERE status IN ('pending','retry_wait') AND COALESCE(TRIM(wxid),'')!=?""",
-                            (reason, new_wxid))
-            swept = cur.rowcount
-        logger.info("节点修改：%s → %s；清扫不匹配未完成任务 %s 条（sending/已完成不受影响）",
-                    old_wxid, new_wxid, swept)
+            cur = c.execute("""INSERT INTO app_settings(key,value) VALUES(?,?)
+                ON CONFLICT(key) DO NOTHING""",
+                            (NODE_CHANGE_LOCK_KEY, json.dumps(lock, ensure_ascii=False)))
+            if cur.rowcount == 0:
+                raise ValueError("另一节点修改正在进行中（并发修改被拒绝），请稍后重试")
+        try:
+            # ② 等待在途发送安全完成；超时未完成的转人工核验
+            from .send_authorization import SendAuthorizationService
+            auth = SendAuthorizationService(self.db)
+            wait = auth.lease_wait_seconds if lease_wait_seconds is None else lease_wait_seconds
+            waited = auth.wait_leases_drained(wait)
+            if not waited:
+                converted = auth.abort_inflight_to_review(
+                    f"节点修改等待在途发送超时（{old_wxid} → {new_wxid}），发送结果不确定，转人工核验")
+                logger.warning("节点修改：在途发送等待超时，%s 条任务转人工核验", converted)
+            # ③ 提交变更（单事务：配置+档案+清扫+删锁）
+            with self.db.transaction() as c:
+                cur = c.execute("""UPDATE app_settings SET value=?,updated_at=CURRENT_TIMESTAMP
+                    WHERE key=? AND json_extract(value,'$.wxid')=? AND json_extract(value,'$.state')='configured'""",
+                                (json.dumps({"wxid": new_wxid, "state": STATE_CONFIGURED,
+                                             "configured_at": _now_str(),
+                                             "version": node["version"] + 1}, ensure_ascii=False),
+                                 NODE_CONFIG_KEY, old_wxid))
+                if cur.rowcount == 0:
+                    raise ValueError("节点状态在修改期间已变化（并发保护），本次修改未生效，请刷新后重试")
+                self._append_log_conn(c, "修改节点", old_wxid, new_wxid, STATE_CONFIGURED,
+                                      "用户修改唯一节点 wxid（已二次确认；在途发送已安全完成或转核验）")
+                existing = c.execute("SELECT id FROM wx_accounts WHERE wxid=?", (new_wxid,)).fetchone()
+                if existing:
+                    c.execute("""UPDATE wx_accounts SET display_name=?,note=?,enabled=1,
+                        updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                              (display_name.strip(), note.strip(), existing["id"]))
+                else:
+                    c.execute("""INSERT INTO wx_accounts(wxid,display_name,enabled,note,instance_tag)
+                        VALUES(?,?,1,?,'')""", (new_wxid, display_name.strip(), note.strip()))
+                # 旧节点档案停用保留（不删除）；新节点启用
+                c.execute("UPDATE wx_accounts SET enabled=0,updated_at=CURRENT_TIMESTAMP WHERE wxid!=?", (new_wxid,))
+                # 原子清扫：不匹配的未完成任务 → failed（终态不受影响；在途已转核验）
+                reason = f"节点已变更（{old_wxid} → {new_wxid}），任务 wxid 与新节点不匹配，停止执行"
+                cur = c.execute("""UPDATE tasks SET status='failed', last_error=?, updated_at=CURRENT_TIMESTAMP
+                    WHERE status IN ('pending','retry_wait') AND COALESCE(TRIM(wxid),'')!=?""",
+                                (reason, new_wxid))
+                swept = cur.rowcount
+                c.execute("DELETE FROM app_settings WHERE key=?", (NODE_CHANGE_LOCK_KEY,))
+        except Exception:
+            # 任何异常都释放修改锁（锁不是数据，删除不影响历史任务/日志）
+            with self.db.transaction() as c:
+                c.execute("DELETE FROM app_settings WHERE key=?", (NODE_CHANGE_LOCK_KEY,))
+            raise
+        logger.info("节点修改：%s → %s（version=%s）；清扫不匹配未完成任务 %s 条（已完成不受影响）",
+                    old_wxid, new_wxid, node["version"] + 1, swept)
         return {"node": self.get_node(), "swept": swept, "from_wxid": old_wxid}
 
     def confirm_pending(self, account_id: int) -> dict:
@@ -200,6 +237,8 @@ class NodeService:
         if node["state"] != STATE_PENDING:
             raise ValueError("当前不处于待确认状态，无需选择历史账号")
         with self.db.transaction() as c:
+            if _change_lock_exists(c):
+                raise ValueError("节点修改正在进行中，本次确认被拒绝（并发协调保护），请稍后重试")
             row = c.execute("SELECT * FROM wx_accounts WHERE id=?", (account_id,)).fetchone()
             if row is None:
                 raise ValueError(f"账号不存在：id={account_id}")
@@ -207,7 +246,8 @@ class NodeService:
             cur = c.execute("""UPDATE app_settings SET value=?,updated_at=CURRENT_TIMESTAMP
                 WHERE key=? AND json_extract(value,'$.state')='pending_confirm'""",
                             (json.dumps({"wxid": wxid, "state": STATE_CONFIGURED,
-                                         "configured_at": _now_str()}, ensure_ascii=False), NODE_CONFIG_KEY))
+                                         "configured_at": _now_str(),
+                                         "version": node["version"] + 1}, ensure_ascii=False), NODE_CONFIG_KEY))
             if cur.rowcount == 0:
                 raise ValueError("待确认状态已变化（并发确认被拒绝），请刷新后重试")
             c.execute("UPDATE wx_accounts SET enabled=CASE WHEN id=? THEN 1 ELSE 0 END,"

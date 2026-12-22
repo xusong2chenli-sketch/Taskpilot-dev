@@ -225,26 +225,41 @@ class RecoveryTests(BaseCase):
             c.execute("UPDATE tasks SET status='sending', claimed_at=?, retry_count=? WHERE id=?",
                       (f"{fmt(claimed_dt)}#{tid}", retry_count, tid))
 
-    def test_stale_sending_recovered_to_retry_wait(self):
+    def test_stale_sending_recovered_to_needs_review(self):
+        """0.1.5 适配（豁免表 A 类，原 test_stale_sending_recovered_to_retry_wait）：
+        任务书 P0 明令超时不确定结果不得自动重试——恢复目标由 retry_wait 改为
+        needs_review；测试意图（超时接管、不立即重发、日志可追溯）不变。"""
         self.settings.set_max_retries(3)
         tid = self.make_task()
         self._make_stale(tid, NOW - timedelta(seconds=301))  # 默认超时 300 秒
-        outcomes = TaskScheduler(self.repo, sender=FlakySender(fail_times=0)).run_due(now=NOW)
+        sender = FlakySender(fail_times=0)
+        outcomes = TaskScheduler(self.repo, sender=sender).run_due(now=NOW)
         row = self.repo.get(tid)
-        # 恢复为 retry_wait 且重试时间在未来，本轮不会立即重发
-        self.assertEqual(row["status"], "retry_wait")
-        self.assertEqual(row["retry_count"], 1)
+        # 转 needs_review：不自动重试、不被本轮调度领取、发送器零调用
+        self.assertEqual(row["status"], "needs_review")
+        self.assertEqual(row["retry_count"], 0)  # 结果不确定，不计重试次数
         self.assertIn("认领超时", row["last_error"])
+        self.assertIn("人工核验", row["review_reason"])
         self.assertEqual(outcomes, [])
+        self.assertEqual(sender.calls, 0)
         self.assertEqual(len(self.repo.list_send_logs(tid)), 1)  # 恢复事件有日志可追溯
+        # 后续多轮调度也不得自动领取 needs_review
+        sched = TaskScheduler(self.repo, sender=sender)
+        for delta in (60, 600, 86400):
+            self.assertEqual(sched.run_due(now=NOW + timedelta(seconds=delta)), [])
+        self.assertEqual(sender.calls, 0)
+        self.assertEqual(self.repo.get(tid)["status"], "needs_review")
 
-    def test_stale_sending_at_limit_recovered_to_failed(self):
+    def test_stale_sending_at_limit_also_needs_review(self):
+        """0.1.5 适配（豁免表 A 类，原 test_stale_sending_at_limit_recovered_to_failed）：
+        达重试上限的超时任务同样结果不确定，不得直接判 failed 终态，
+        一律 needs_review 等人工核验（任务书：不能把不确定当普通 failed）。"""
         self.settings.set_max_retries(1)
         tid = self.make_task()
         self._make_stale(tid, NOW - timedelta(seconds=301), retry_count=1)
         TaskScheduler(self.repo).run_due(now=NOW)
         row = self.repo.get(tid)
-        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["status"], "needs_review")
         self.assertIn("认领超时", row["last_error"])
 
     def test_recent_sending_not_touched(self):
@@ -253,15 +268,30 @@ class RecoveryTests(BaseCase):
         TaskScheduler(self.repo).run_due(now=NOW)
         self.assertEqual(self.repo.get(tid)["status"], "sending")
 
-    def test_recovery_then_retry_succeeds(self):
+    def test_recovery_never_auto_resends(self):
+        """0.1.5 适配（豁免表 A 类，原 test_recovery_then_retry_succeeds）：
+        原用例验证"恢复后自动重试成功"，与任务书"不确定结果不自动重发"根本冲突；
+        改为验证恢复后绝不自动重发，人工确认未发送重新入队后才允许再次执行。"""
         self.settings.set_max_retries(3)
         tid = self.make_task()
         self._make_stale(tid, NOW - timedelta(seconds=301))
-        sched = TaskScheduler(self.repo, sender=FlakySender(fail_times=0))
+        sender = FlakySender(fail_times=0)
+        sched = TaskScheduler(self.repo, sender=sender)
         sched.run_due(now=NOW)
+        self.assertEqual(self.repo.get(tid)["status"], "needs_review")
         outcomes = sched.run_due(now=NOW + timedelta(seconds=60))
+        self.assertEqual(outcomes, [])          # 不自动重发
+        self.assertEqual(sender.calls, 0)
+        # 人工确认未发送 → 重新入队（数据层条件更新模拟核验服务动作）
+        with self.db.transaction() as c:
+            cur = c.execute("""UPDATE tasks SET status='pending', next_retry_at=NULL,
+                review_reason=NULL, updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND status='needs_review'""", (tid,))
+            self.assertEqual(cur.rowcount, 1)
+        outcomes = sched.run_due(now=NOW + timedelta(seconds=120))
         self.assertEqual(outcomes[0]["status"], "simulated")
         self.assertEqual(self.repo.get(tid)["status"], "simulated")
+        self.assertEqual(sender.calls, 1)       # 仅人工确认后执行一次
 
 
 class AccountTests(BaseCase):
