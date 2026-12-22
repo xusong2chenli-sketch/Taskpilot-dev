@@ -1,5 +1,5 @@
 # TaskPilot 项目状态
-- 当前版本：0.1.5 开发测试版（**第五次审核三个 P0 已修复，待 ChatGPT 第六次复审，未认定正式通过，不得提前合并**）
+- 当前版本：0.1.5.1 开发测试版（TP-015-FIX01 保守执行保护补强完成，**待审核，未认定正式通过，不得提前合并**）
 - 基线：0.1.4（基准 Commit 416a998b98e615aae3d445cf7daaac724c08a5e4；分支 feature/TP-015-send-safety 基于 origin/develop=6a2b38f）
 - 主题：发送安全与可靠性加固（增量开发，未推倒重写，未删既有功能，未改授权规则）
 - Python：3.11+（本轮测试实际执行环境 Python 3.14.6）
@@ -20,6 +20,12 @@
 2. **P0-2 心跳+存活确认+fencing（v4→v5）**：send_leases 增 heartbeat_at/fence_token；发送期间 daemon 心跳线程续租（默认 5s）；recover_stale/节点修改接管前 lease_alive 检查，**存活不接管**；接管 rotate_fence 轮换令牌——旧执行者心跳续租/finalize 主 UPDATE（EXISTS 令牌条件）/release_abandoned 三处全部失效；节点修改延长等待后 force 强制接管转 needs_review。提交 6f67b28a6930646807e76f22653efd14a63b8efe。
 3. **P0-3 修改期间安全回队**：authorize 因修改锁拒绝时 release_claim_to_pending 条件恢复 pending（不计失败、同事务写日志），修改完成后正常调度；其他拒绝仍 failed。提交 06cb70894dfedef1a41728095274a18c6a1886aa。
 4. 新增 10 项测试（首次序号/多轮核验/HeartbeatFencing×7/真实改节点回队全流程）；全量 **192 项 OK（37.376s）**。
+
+## TP-015-FIX01 轮（0.1.5.1，2026-12-22）
+1. **人工核验存活守卫**：confirm_sent/confirm_not_sent 事务内 lease_alive 检查，执行者存活则拒绝核验（状态/租约/执行记录/核验日志全不变）；_close_execution 只释放失联租约；send_logs.attempt 对齐执行记录序号。提交 61100aeed8e2f8b4f7a3bc705741483de0203ef9。
+2. **废除强制接管+节点修改安全取消**：abort_inflight_to_review 删除 force 路径；change_node 延长等待后仍有存活执行者→安全取消本次修改（配置不变、锁释放、中文提示）。提交 7d2111fa023182f36a54d9cab74f8681b916dbd8。
+3. **补强测试**：新增 Fix01ConservativeProtectionTests 7 项+多轮核验断言强化+旧 force 用例按新语义改写。提交 993cf7be4564fef555e34c344d717345f0ee254d。全量 **199 项 OK（38.490s）**。
+4. **无数据库结构变更**（沿用 v5）；备份方案见迁移说明。限制如实记录：模拟发送无法物理确认执行者停止→保守阻断，不声称 exactly-once。
 
 ## 已真实实现（0.1.2/0.1.3/0.1.4 建立，本轮全部保留）
 - 原子认领（条件 UPDATE+SQLite 写锁）+claimed_at 凭据；终态与日志同事务；finalize 凭据校验
@@ -59,7 +65,8 @@
 - 关闭超时重试达上限后窗口保持并警告（保护性设计）；调度由 GUI 定时器触发，关闭即停；多实例防重限同一数据库文件
 
 ## 测试状态（真实执行）
-- 全量（复审修复轮）：**192 项全部通过（0 失败/0 错误/0 跳过，37.376s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety47
+- 全量（FIX01 轮）：**199 项全部通过（0 失败/0 错误/0 跳过，38.490s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54；日志 docs/测试日志_0.1.5.1.md、报告 docs/测试报告_0.1.5.1.md
+- 全量（复审修复轮）：192 项全部通过（37.376s），历史记录保留
 - 首轮 182 项日志与复审轮 192 项日志均完整保留（docs/测试日志_0.1.5.md）
 - 旧 145 项全保留、不删除不跳过；4 处根本矛盾断言按书面豁免改写（见测试报告豁免表），其余原样；复审轮另有心跳回填/锁拒绝断言适配（见测试报告 9.4）
 - compileall 通过；windows 原生平台冒烟通过（首轮，标题 0.1.5、正常关闭；复审轮 UI 无改动）；ZIP 解压复验见测试报告
@@ -79,10 +86,14 @@
 - 1a927e6ae8e54e8713822a1f5c046d4f451918fb fix(send): 执行序号独立递增（复审P0-1）
 - 6f67b28a6930646807e76f22653efd14a63b8efe fix(send): 心跳+存活确认+fencing，v5迁移（复审P0-2）
 - 06cb70894dfedef1a41728095274a18c6a1886aa fix(scheduler): 修改期间安全回队pending（复审P0-3）
-- 其后为复审轮文档收口提交，以远程分支最新 HEAD 为准
+- ea68328750107e325a4ac02ba4129fde3a7c2657 / 84d8d1fb9e4effee061bf6dd5ab67e1b676fa4d1 / 36e5fea62074f00915752f37b11bbd2cb35de899 复审轮文档收口
+- 61100aeed8e2f8b4f7a3bc705741483de0203ef9 fix(review): 核验存活守卫（FIX01 P0-2）
+- 7d2111fa023182f36a54d9cab74f8681b916dbd8 fix(send): 废除强制接管+节点修改安全取消（FIX01 P0-2）
+- 993cf7be4564fef555e34c344d717345f0ee254d test(reliability): FIX01 新增7项+断言强化
+- 其后为 FIX01 文档收口提交，以远程分支最新 HEAD 为准
 
 ## 下一步
-1. **ChatGPT 第六次代码审核（复审修复轮提审；PR 仍为审核草稿，复审通过才合并 develop，发布时再合 main+Tag v0.1.5，不得提前合并）**。
+1. **FIX01 轮提审（PR 仍为审核草稿，审核通过才合并 develop，发布时再合 main+Tag，不得提前合并）**。
 2. Windows 真实桌面人工验收（核验界面交互、节点修改并发桌面观察、长时间运行）。
 3. 真实发送方案设计：优先平台 API 幂等键；鼠标键盘模拟需发送存证+结果确认，needs_review 常态兜底；实现 send_with_key 与执行取消。
 4. needs_review 积压提醒；外部平台 API 资料到位后实现真实 TaskSourceAdapter。

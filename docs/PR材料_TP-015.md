@@ -1,12 +1,12 @@
-# PR 材料：TP-015 发送安全与可靠性加固（0.1.5）
+# PR 材料：TP-015 发送安全与可靠性加固（0.1.5 / 0.1.5.1）
 
-> **复审修复轮更新（2026-12-22）**：第五次审核三个 P0 已全部修复（P0-1 执行序号独立递增 / P0-2 心跳+存活确认+fencing / P0-3 修改期间安全回队），新增 10 项测试，全量 **192 项 OK**。**本 PR 仍为审核草稿，待第六次复审通过后方可合并，不得提前合并。**
+> **FIX01 轮更新（2026-12-22）**：TP-015-FIX01 保守执行保护补强完成——人工核验存活守卫、废除 force 强制接管、节点修改遇存活执行者安全取消；新增 7 项测试+断言强化，全量 **199 项 OK**。**本 PR 仍为审核草稿，待审核通过后方可合并，不得提前合并。**
 
-- 源分支：`feature/TP-015-send-safety`（复审修复代码 HEAD = 06cb70894dfedef1a41728095274a18c6a1886aa；文档收口提交 = ea68328750107e325a4ac02ba4129fde3a7c2657；其后如有 HEAD 引用更新/复验补记提交，以远程分支最新为准）
+- 源分支：`feature/TP-015-send-safety`（FIX01 代码 HEAD = 993cf7be4564fef555e34c344d717345f0ee254d；其后为文档收口/复验补记提交，以远程分支最新 HEAD 为准）
 - 目标分支：`develop`（= 6a2b38f26af179822875f8852060b91d252512b2，tag v0.1.4）
 - 创建入口：https://github.com/xusong2chenli-sketch/Taskpilot-dev/compare/develop...feature/TP-015-send-safety
-- 任务编号：TP-015；版本：0.1.5 开发测试版；基准 Commit：416a998b98e615aae3d445cf7daaac724c08a5e4
-- **main 不动**：审核通过才合并 develop；发布时再合 main + 附注 Tag v0.1.5 + ZIP。
+- 任务编号：TP-015 / TP-015-FIX01；版本：0.1.5.1 开发测试版；基准 Commit：416a998b98e615aae3d445cf7daaac724c08a5e4
+- **main 不动**：审核通过才合并 develop；发布时再合 main + 附注 Tag + ZIP。
 
 ## PR 标题
 TP-015 feat: 0.1.5 发送安全与可靠性加固（发送授权租约/needs_review 人工核验/幂等基础/v4 迁移）
@@ -43,21 +43,31 @@ TP-015 feat: 0.1.5 发送安全与可靠性加固（发送授权租约/needs_rev
 | 6f67b28a6930646807e76f22653efd14a63b8efe | fix(send): 租约心跳+执行者存活确认+隔离令牌fencing，超时恢复与节点修改不再误接管活跃发送；v5迁移只增列（复审P0-2） |
 | 06cb70894dfedef1a41728095274a18c6a1886aa | fix(scheduler): 节点修改期间已认领未授权任务安全恢复pending不计失败，修改完成后正常调度（复审P0-3） |
 
-其后另有复审轮文档收口提交（测试报告/日志/PR 材料/迁移说明 v5 等），以远程分支最新 HEAD 为准。
+其后另有复审轮文档收口提交（ea68328750107e325a4ac02ba4129fde3a7c2657 / 84d8d1fb9e4effee061bf6dd5ab67e1b676fa4d1 / 36e5fea62074f00915752f37b11bbd2cb35de899）。
+
+**FIX01 轮（TP-015-FIX01，0.1.5.1，3 提交）**
+| Commit | 说明 |
+|---|---|
+| 61100aeed8e2f8b4f7a3bc705741483de0203ef9 | fix(review): 人工核验存活守卫——执行者仍存活时拒绝核验，兜底只释放失联租约，日志序号对齐执行记录（FIX01 P0-2） |
+| 7d2111fa023182f36a54d9cab74f8681b916dbd8 | fix(send): 废除 force 强制接管；节点修改遇存活执行者安全取消（配置不变、锁释放），超时不等于发送停止（FIX01 P0-2） |
+| 993cf7be4564fef555e34c344d717345f0ee254d | test(reliability): FIX01 新增 7 项保守保护测试+多轮核验断言强化+旧 force 用例按新语义改写 |
+
+其后为 FIX01 文档收口与复验补记提交，以远程分支最新 HEAD 为准。
 
 ### 文件清单
 代码+测试 13 文件（+1817/-118，9 修改 4 新增，无删除）；文档收口 10 文件（+829/-128）。逐文件明细见 `docs/文件修改清单_0.1.5.md`。
 
-### 真实测试结果（复审修复轮，2026-12-22）
-- `python -X utf8 -m unittest discover -s tests -v` → **Ran 192 tests in 37.376s — OK（0 失败/0 错误/0 跳过）**（首轮 182 + 复审新增 10）。
+### 真实测试结果（FIX01 轮，2026-12-22）
+- `python -X utf8 -m unittest discover -s tests -v` → **Ran 199 tests in 38.490s — OK（0 失败/0 错误/0 跳过）**（复审基线 192 + FIX01 新增 7）。
+- 专项 `python -X utf8 -m unittest discover -s tests -p test_send_safety.py -v` → Ran 54 tests OK。
 - `python -m compileall -q taskpilot tests main.py` → 通过。
-- windows 原生平台冒烟（首轮）：标题"TaskPilot - 开发测试版 0.1.5"、正常关闭（SMOKE OK）；复审轮 UI 无改动。
-- 完整原始日志：`docs/测试日志_0.1.5.md`（首轮 182 项 + 复审轮 192 项逐条，未删节）；豁免表与未验证项：`docs/测试报告_0.1.5.md`（第九节复审修复轮）。
-- ZIP 解压复验：首轮 182 项 OK；复审轮重建 ZIP 后复验结果见测试报告补记。
+- 完整原始日志：`docs/测试日志_0.1.5.1.md`（199 项逐条，未删节）；五类验证状态标注/豁免表/未验证项：`docs/测试报告_0.1.5.1.md`。历史轮次日志保留于 `docs/测试日志_0.1.5.md`。
+- ZIP 解压独立复验与原生冒烟：见 `docs/测试报告_0.1.5.1.md` 第九节补记。
 
 ### 已知风险
 - 端到端 exactly-once 未实现（本地幂等基础+needs_review 兜底）；真实发送"已发出未记录"窗口仍需人工核验。
-- 节点修改在途等待默认 10 秒；复审轮新增存活延长等待（max(wait, 心跳间隔×2)）后 force 强制接管转核验——长耗时真实发送在节点修改时可能增加人工核验量（宁可核验不重发）。
+- 节点修改在途等待默认 10 秒+存活延长等待（max(wait, 心跳间隔×2)）；**FIX01 起 force 强制接管已废除**——延长等待后仍有存活执行者时本次修改被安全取消（配置不变、锁释放），需稍后重试。长耗时真实发送期间节点修改可能多次被安全取消（宁可修改不生效，不冒险释放执行保护）。
+- 模拟发送无法物理确认执行者已停止：无法确认时保持 needs_review+执行保护，核验被存活守卫拒绝、不自动重发（保守阻断，如实记录于已知问题文档）。
 - 心跳间隔默认 5 秒，须显著小于认领超时阈值（默认 300 秒）；真实发送适配器接入时须保持发送期间心跳线程存活。
 - GUI 人工桌面交互未验证（offscreen+原生冒烟通过）；真实企微/真实 API 能力不存在。
 - 旧程序对 v4/v5 库拒绝打开（有意保护）；升级前建议备份数据库。
@@ -66,3 +76,4 @@ TP-015 feat: 0.1.5 发送安全与可靠性加固（发送授权租约/needs_rev
 ### 审核要点建议
 - 首轮：send_authorization.authorize 事务边界与锁顺序；change_node 三段式异常路径（finally 删锁）；recover_stale 一律 needs_review 的四条不被领取路径；ReviewService 条件 UPDATE 并发唯一性；v4 迁移幂等与回填仅补空。
 - 复审轮：authorize 事务内 MAX(attempt)+1 序号分配（P0-1）；lease_alive 心跳判定与 recover_stale/change_node 接管前存活检查、rotate_fence 轮换时机、finalize_task 主 UPDATE 的 EXISTS 令牌条件原子性、release_abandoned 令牌条件释放（P0-2）；release_claim_to_pending 条件回队与调度器拒绝分流（P0-3）；v5 迁移只增列+活跃租约心跳回填。
+- FIX01 轮：ReviewService._reject_if_executor_alive 事务内存活守卫与 _close_execution 失联租约条件释放；abort_inflight_to_review 无 force 路径；change_node 延长等待后安全取消分支（配置不变、finally 删锁）；新增 Fix01ConservativeProtectionTests 7 项与旧 force 用例改写的豁免理由（测试报告第五节）。

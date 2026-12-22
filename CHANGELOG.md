@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## 0.1.5.1 开发测试版（2026-12-22）——TP-015-FIX01 保守执行保护补强
+
+基线：0.1.5 复审修复 HEAD 36e5fea62074f00915752f37b11bbd2cb35de899。分支 `feature/TP-015-send-safety` 继续增量修复。**本轮无数据库结构变更（沿用 v5）**，历史数据零删改。全量 **199 项 OK**（192 基线+7 新增）。**完成后仅提交功能分支，不合并 PR，待审核。**
+
+### 修复（P0-2 执行者生命周期保守化）
+- **fix(review)**（61100aeed8e2f8b4f7a3bc705741483de0203ef9）：人工核验存活守卫——confirm_sent/confirm_not_sent 事务内检查执行者存活（lease_alive），存活则拒绝核验（中文错误），状态/租约/执行记录/核验日志全不变；_close_execution 只兜底释放心跳陈旧的失联租约，绝不释放存活租约；send_logs.attempt 改用最近执行记录序号。
+- **fix(send)**（7d2111fa023182f36a54d9cab74f8681b916dbd8）：abort_inflight_to_review 删除 force 强制接管路径，只接管已失联执行者；change_node 延长等待后仍有存活租约时**安全取消本次修改**（配置/版本不变、锁释放、明确中文提示）；UI 二次确认文案同步。超时绝不等于发送已停止。
+
+### 补强验证（P0-1/P0-3 上轮已修，本轮补测试）
+- **test(reliability)**（993cf7be4564fef555e34c344d717345f0ee254d）：新增 Fix01ConservativeProtectionTests 7 项（存活拒绝核验×2、兜底只释失联租约、长发送超阈值不二次发送、修改锁拒绝零无效记录+改后仅匹配执行、多线程同时修改节点与调度、并发授权序号互不相同）；多轮核验用例强化 retry_count 不变+历史 attempt 序列断言；旧 force 接管用例按任务书新语义改写为安全取消用例（豁免理由见测试报告第五节）。
+
+### 如实记录的限制
+- 模拟发送无法物理确认执行者已停止→保守阻断：无法确认时保持 needs_review+执行保护，不自动重发、核验不绕过、修改不强制接管。**不声称 exactly-once。**
+
+### 测试记录（真实执行）
+- `python -m compileall -q taskpilot tests main.py` → 通过。
+- `python -X utf8 -m unittest discover -s tests -v` → **Ran 199 tests in 38.490s OK**（core27/reliability37/stability17/gui20/node_rule44/send_safety54）。
+- 专项 `discover -p test_send_safety.py` → Ran 54 tests OK。完整日志 docs/测试日志_0.1.5.1.md。
+- ZIP 解压独立复验与原生冒烟见 docs/测试报告_0.1.5.1.md 第九节。
+
+### 新增文档
+- docs/修复说明_0.1.5.1.md（含真实/模拟对照表）、docs/测试报告_0.1.5.1.md（五类验证状态标注）、docs/测试日志_0.1.5.1.md、docs/文件修改清单_0.1.5.1.md、docs/已知问题与下一步建议_0.1.5.1.md。
+
+### 删除
+- 无文件删除、无测试删除/跳过/放宽（1 项旧用例按任务书新语义改写，书面豁免）。
+
 ## 0.1.5 开发测试版（2026-12-22）——发送安全与可靠性加固
 
 基线：0.1.4（基准 Commit 416a998b98e615aae3d445cf7daaac724c08a5e4）。分支 `feature/TP-015-send-safety`，增量开发，未推倒重写、未换技术栈（Python/PySide6/SQLite）、未删既有功能与历史数据、未改授权规则。**数据库 v3→v4→v5（只增不改不删）**。首轮 182 项测试全部通过（旧 145 项全保留，其中 4 处与 needs_review 新语义根本矛盾的断言按书面豁免改写；新增 37 项）；**复审修复轮后全量 192 项 OK**（新增 10 项）。**第五次审核三个 P0 已修复，待第六次复审，未认定正式通过版本，不得提前合并。** 最终原则：宁可让不确定任务等待人工核验，也不冒险重复发送。
