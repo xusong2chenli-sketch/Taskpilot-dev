@@ -1,11 +1,11 @@
 # TaskPilot 项目状态
-- 当前版本：0.1.5.1 开发测试版（TP-015-FIX01 保守执行保护补强完成，**待审核，未认定正式通过，不得提前合并**）
-- 基线：0.1.4（基准 Commit 416a998b98e615aae3d445cf7daaac724c08a5e4；分支 feature/TP-015-send-safety 基于 origin/develop=6a2b38f）
-- 主题：发送安全与可靠性加固（增量开发，未推倒重写，未删既有功能，未改授权规则）
+- 当前版本：0.1.6 开发测试版（TP-016 外部平台任务同步基础模块与 API 任务群配置完成，**待审核，未认定正式通过，不得提前合并**）
+- 基线：0.1.5.1 HEAD 9b0095487477fdea1b084e17da86203a38b9751e（feature/TP-015-send-safety，**尚未通过审核、未合并 develop**）；新分支 feature/TP-016-api-sync-foundation 基于该 HEAD 创建
+- 主题：外部平台任务同步基础模块与 API 任务群配置（增量开发，未推倒重写，未删既有功能，未改授权规则，发送安全机制零回退）
 - Python：3.11+（本轮测试实际执行环境 Python 3.14.6）
 - UI：PySide6_Essentials 6.12.1 + shiboken6 6.12.1（技术栈未变）
-- 数据库：SQLite，结构版本 **5**（v3→v4→v5 只增不改不删；v0 旧库逐级自动迁移，数据零丢失；v5 为复审 P0-2 心跳/fencing 增列）
-- API 接口版本：待外部平台资料确认（当前仅适配器接口 + 模拟数据源）
+- 数据库：SQLite，结构版本 **6**（v3→v4→v5→v6 只增不改不删；v0 旧库逐级自动迁移，数据零丢失；v6 为 TP-016 外部任务快照/状态日志表+tasks 外部字段+两配置键）
+- API 接口版本：**待外部平台正式 API 文档**（未获得文档，不猜测接口；同步全链路经 MockTaskAdapter 模拟数据验证，无真实请求）
 
 ## 本轮实现（0.1.5，对应任务书 P0×4 + P1×2）
 1. **P0 统一发送授权（节点变更与发送竞态）**：新增 `services/send_authorization.py`。authorize 单事务：修改锁检查→节点快照（wxid+version）→精确匹配→唯一执行记录→发送租约；mark_sending→send→finalize 同事务联动执行记录终态+租约释放+日志；finalize 凭据失效 release_abandoned 兜底。节点修改三段式（抢锁→wait_leases_drained 默认10s→超时 abort_inflight_to_review→条件 UPDATE 写新配置 version+1+清扫+删锁，异常 finally 删锁）。修改期间 authorize 拒绝新发送；configure/confirm_pending 受锁与版本保护。**0.1.4 GuardedSender 残余竞态已消除**（7 项并发专项测试：在途安全完成/超时转核验/修改期间禁发/并发修改互斥/异常释锁回滚/旧节点任务不得在新节点执行/历史日志零改动）。
@@ -27,6 +27,17 @@
 3. **补强测试**：新增 Fix01ConservativeProtectionTests 7 项+多轮核验断言强化+旧 force 用例按新语义改写。提交 993cf7be4564fef555e34c344d717345f0ee254d。全量 **199 项 OK（38.490s）**。
 4. **无数据库结构变更**（沿用 v5）；备份方案见迁移说明。限制如实记录：模拟发送无法物理确认执行者停止→保守阻断，不声称 exactly-once。
 
+## TP-016 轮（0.1.6，2026-12-22）
+1. **P0 API 配置模块**：services/api_config_service.py 新建。app_settings 键 api_config（base_url/api_key/auto_sync_enabled/connection_state/last_sync_at/last_sync_result/last_sync_error）；URL 校验（http/https+netloc）；Key 密码形式+掩码（不进日志/异常/GUI 明文/Git）；重启保留、可修改可清空；Key 为空禁止真实同步；测试连接永远明确提示"尚未配置真实接口"（不伪造成功）。**加密存储未实现（明文保存），Windows 凭据方案仅预留。**提交 6010b532c56d00a9fe7710154182bb160b0f5fc7。
+2. **P0 同步架构**：ExternalTask 十字段标准对象（external_task_id/title/wxid/group_name/message/scheduled_at/status/source/created_at/updated_at）；七项统计（获取/新增/重复跳过/wxid不匹配/wxid为空/格式错误/失败）；单条失败不丢批、整批异常不清空任务、去重、节点修改期间整批安全拒绝；外部快照脱敏入库（task_external_meta，剔除凭据字段+redact_note）；非 detailed 模式严格兼容旧四键。提交 00b4dea1326d107045dea64c6fdfe7ae19c13cbe。
+3. **P0 API 任务群配置**：services/task_group_service.py 新建。键 api_task_group_config；默认群名配置/修改/启停；原始群名保留；resolve_group 三态（mapped/unmapped/disabled），无映射规则不与企微群名自动等同；mappings 预留。提交 e49eed3e3a3e7e038ae8931bd587ff0ce3851466。
+4. **P0 自动同步**：默认 30 秒（5～3600）、手动立即同步、暂停/恢复、sync_now 非阻塞互斥+SyncWorker._busy 防重复、QThread 不阻塞界面、关闭安全停止、失败记 last_sync_error 不崩溃不清空任务。全部 MockTaskAdapter 模拟验证。
+5. **P1 外部状态映射框架**：services/external_status_service.py 新建。pending/paused/stopped/completed/cancelled 五态；paused/stopped/cancelled 仅非 sending 落库（新本地状态不被调度领取）；completed 终态不覆盖；**sending 中收到停止/暂停一律转 needs_review 遵守既有发送保护**；未知状态不执行（置 paused+记异常）；状态变化写 sync_status_logs（来源/时间/前后状态）；状态同步异常保留原状态。
+6. **P0 单节点 wxid 规则零回退**：空/NULL/纯空格/不匹配拒绝导入；仅精确匹配进可执行队列；发送前再校验；五层校验链与发送安全机制（授权/租约/心跳/fencing/核验存活守卫/节点修改安全取消）原样保留。
+7. **P1 展示**：显示名"API编号_任务标题"；主表追加显示名称/外部任务ID/同步时间/外部状态 4 列（前 8 列不变）；按外部 ID 查询（search_tasks external_keyword）。提交 a1dd425289259caa7b1398ae8afc81662585ff5c。
+8. **数据库 v6**：tasks 增 6 列+task_external_meta+sync_status_logs+idx_sync_status_task+补播两配置键（空库与升级库一致）；幂等、失败回滚、历史零丢失（MigrationV6Tests 5 项）。
+9. **测试**：新增 tests/test_api_sync.py 74 项（配置13/引擎11/节点8/自动5/任务群8/状态14/迁移5/展示3/GUI7）；旧 199 项全保留（1 处迁移版本断言适配并增强，书面豁免）。全量 **273 项 OK（54.958s）**。提交 da48871be9b6e4db0f34344e13677de27ab51fe3。
+
 ## 已真实实现（0.1.2/0.1.3/0.1.4 建立，本轮全部保留）
 - 原子认领（条件 UPDATE+SQLite 写锁）+claimed_at 凭据；终态与日志同事务；finalize 凭据校验
 - 失败重试：retry_wait、线性退避 n×60s、max_retries 不含首次（总执行=1+n）、不可重试直接终态
@@ -39,13 +50,15 @@
 
 ## 模拟实现（明确标注）
 - 企业微信发送：MockWeComSender（GuardedSender 守卫+发送授权租约）——不操作真实企业微信
-- 任务同步：MockTaskAdapter——不连接任何外部平台
+- 任务同步：MockTaskAdapter——不连接任何外部平台；0.1.6 同步全链路（配置/自动同步/状态映射/展示）均由模拟数据验证，**无真实 API 请求**
 
 ## 占位功能
 - 一机一码授权、离线 7 天、防时间回拨（LicenseService 接口骨架，本轮未改授权规则）
 
 ## 尚未实现（任务书本轮明确暂缓）
-- 真实企业微信发送、真实外部 API 同步、授权服务器、离线 7 天校验、防时间回拨、EXE
+- 真实企业微信发送、真实外部 API 对接（URL/鉴权/字段映射/分页/状态值待文档）、授权服务器、离线 7 天校验、防时间回拨、EXE、多 wxid
+- **API Key 加密存储**（当前明文保存，Windows DPAPI/凭据管理器方案仅预留）
+- 群名称映射管理界面（mappings 结构已预留，当前仅配置级）
 - 端到端 exactly-once（仅本地幂等基础+接口设计）
 - 执行中任务主动中断/超时取消（现为认领超时检测+转核验）
 
@@ -65,15 +78,23 @@
 - 关闭超时重试达上限后窗口保持并警告（保护性设计）；调度由 GUI 定时器触发，关闭即停；多实例防重限同一数据库文件
 
 ## 测试状态（真实执行）
-- 全量（FIX01 轮）：**199 项全部通过（0 失败/0 错误/0 跳过，38.490s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54；日志 docs/测试日志_0.1.5.1.md、报告 docs/测试报告_0.1.5.1.md
-- 全量（复审修复轮）：192 项全部通过（37.376s），历史记录保留
-- 首轮 182 项日志与复审轮 192 项日志均完整保留（docs/测试日志_0.1.5.md）
-- 旧 145 项全保留、不删除不跳过；4 处根本矛盾断言按书面豁免改写（见测试报告豁免表），其余原样；复审轮另有心跳回填/锁拒绝断言适配（见测试报告 9.4）
-- compileall 通过；windows 原生平台冒烟通过（首轮，标题 0.1.5、正常关闭；复审轮 UI 无改动）；ZIP 解压复验见测试报告
-- 详见 `docs/测试报告_0.1.5.md`（第九节复审修复轮）与 `docs/测试日志_0.1.5.md`
+- 全量（TP-016 轮）：**273 项全部通过（0 失败/0 错误/0 跳过，54.958s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74；日志 docs/测试日志_0.1.6.md、报告 docs/测试报告_0.1.6.md（五类标注）
+- 专项（TP-016）：74 项 OK（11.729s）；compileall 通过；windows 原生冒烟通过（标题 0.1.6、主表 12 列、两对话框、安全关闭）
+- 历史轮次：FIX01 199 项（38.490s）、复审 192 项、首轮 182 项日志均完整保留（docs/测试日志_0.1.5*.md）
+- 旧测试全保留、不删除不跳过；本轮唯一适配：test_send_safety 迁移版本断言改引用 SCHEMA_VERSION 并增强 v6 列断言（书面豁免见测试报告第三节）；历史轮豁免记录原样保留
+- 测试过程问题如实记录：GUI tearDown 信号竞态崩溃已修复、两处新测试预期错误与一处恒真断言已修正（测试报告第四节）
+- 详见 `docs/测试报告_0.1.6.md` 与 `docs/测试日志_0.1.6.md`
 
 ## Git（分支与完整 Commit ID）
-- 分支：feature/TP-015-send-safety（基于 origin/develop=6a2b38f；main 未经审核不动）
+- **当前分支：feature/TP-016-api-sync-foundation**（基于 feature/TP-015-send-safety HEAD=9b0095487477fdea1b084e17da86203a38b9751e；main/develop=6a2b38f 未经审核不动；v0.1.4 标签完好）
+- TP-016 轮新增提交：
+  - 6010b532c56d00a9fe7710154182bb160b0f5fc7 feat(sync): v6迁移+外部任务标准对象+API配置服务
+  - e49eed3e3a3e7e038ae8931bd587ff0ce3851466 feat(task-group): API任务群配置服务
+  - 00b4dea1326d107045dea64c6fdfe7ae19c13cbe feat(sync): 同步引擎七项统计与外部状态映射框架
+  - a1dd425289259caa7b1398ae8afc81662585ff5c feat(ui): 外部平台配置/任务群/自动同步与展示
+  - da48871be9b6e4db0f34344e13677de27ab51fe3 test(sync): 专项测试74项+迁移版本断言适配
+  - 其后为 build(docs) 版本收口提交，完整 ID 以远程分支最新 HEAD 为准（docs/PR材料_TP-016.md）
+- 历史分支：feature/TP-015-send-safety（基于 origin/develop=6a2b38f；main 未经审核不动）
 - a8680908686bf1efdcc5984ef1c76156987ec254 feat(db): v4迁移
 - 7ef729969122defaba64f692f6d8f95f7189c526 feat(send): 发送授权与节点协调
 - 63c0bf7a23f31e065d2ea93109934d8f78b24a65 feat(review): 人工核验服务
@@ -93,8 +114,10 @@
 - 其后为 FIX01 文档收口提交，以远程分支最新 HEAD 为准
 
 ## 下一步
-1. **FIX01 轮提审（PR 仍为审核草稿，审核通过才合并 develop，发布时再合 main+Tag，不得提前合并）**。
-2. Windows 真实桌面人工验收（核验界面交互、节点修改并发桌面观察、长时间运行）。
-3. 真实发送方案设计：优先平台 API 幂等键；鼠标键盘模拟需发送存证+结果确认，needs_review 常态兜底；实现 send_with_key 与执行取消。
-4. needs_review 积压提醒；外部平台 API 资料到位后实现真实 TaskSourceAdapter。
-5. 授权服务器与客户端校验（一机一码/离线7天/防回拨）独立阶段开发。
+1. **TP-016 轮提审（PR 仍为审核草稿，审核通过才合并 develop，发布时再合 main+Tag，不得提前合并）**；0.1.5.1（TP-015）分支同样待审，合并顺序由审核方裁定。
+2. **获取真实 API 文档（阻塞项）**：鉴权/任务拉取接口/字段定义/状态枚举/分页与增量规则/错误码；到位后实现真实 TaskAdapter 与字段映射（同步引擎与本地库无需改动）。
+3. **API Key 安全存储**：Windows DPAPI 或凭据管理器落地，迁移明文 Key 并清除残留。
+4. 群名称映射管理界面（mappings 预留结构上实现显式映射与校验）；同步失败退避与增量游标。
+5. Windows 真实桌面人工验收（外部平台配置/任务群/核验界面交互、长时间运行）。
+6. 真实发送方案设计：优先平台 API 幂等键；needs_review 常态兜底；实现 send_with_key 与执行取消。
+7. 授权服务器与客户端校验（一机一码/离线7天/防回拨）独立阶段开发。

@@ -1,5 +1,36 @@
 # CHANGELOG
 
+## 0.1.6 开发测试版（2026-12-22）——TP-016 外部平台任务同步基础模块与 API 任务群配置
+
+基线：0.1.5.1 HEAD `9b0095487477fdea1b084e17da86203a38b9751e`（feature/TP-015-send-safety，**尚未通过审核、未合并 develop**）。新分支 `feature/TP-016-api-sync-foundation` 增量开发，未推倒重写、未换技术栈、未删既有功能与历史数据。**数据库 v5→v6（只增不改不删）**。全量 **273 项 OK**（199 基线 + 74 专项新增）。**完成后仅推送功能分支，不合并 PR，待审核。**
+
+### 新增（P0）
+- **feat(sync)**（`6010b532c56d00a9fe7710154182bb160b0f5fc7`）：v6 迁移（tasks 增 title/external_status/external_created_at/external_updated_at/synced_at/sync_error 六列；新表 task_external_meta 十字段快照+脱敏原始报文摘要、sync_status_logs 状态变化日志+索引；补播 api_config/api_task_group_config 默认键，空库与升级库一致）；ExternalTask 十字段标准对象与 task_display_name()；ApiConfigService（URL 校验/Key 掩码 `****（已配置，长度 n）`/持久化/清空/Key 为空禁止真实同步/测试连接永远明确提示"尚未配置真实接口"不伪造成功）。**Key 加密存储未实现（明文保存），Windows 凭据方案仅预留。**
+- **feat(task-group)**（`e49eed3e3a3e7e038ae8931bd587ff0ce3851466`）：TaskGroupService——默认群名配置/修改/启停；resolve_group 三态（mapped/unmapped/disabled）；原始群名保留，无映射规则不与企微群名自动等同；mappings 结构预留。
+- **feat(sync)**（`00b4dea1326d107045dea64c6fdfe7ae19c13cbe`）：同步引擎七项统计（获取/新增/重复跳过/wxid不匹配/wxid为空/格式错误/失败；非 detailed 模式严格兼容旧四键）；单条失败不丢批、整批异常不清空本地任务、节点修改期间整批安全拒绝、去重、外部快照脱敏入库（剔除 api_key/token 等凭据字段）；ExternalStatusService 五态映射（paused/stopped/cancelled 仅非 sending 落库、completed 终态不覆盖、sending 一律转 needs_review 遵守发送保护、未知状态不执行置 paused 记异常、状态变化写 sync_status_logs）；sync_now 非阻塞互斥+最近同步结果记录。
+- **feat(ui)**（`a1dd425289259caa7b1398ae8afc81662585ff5c`）：外部平台配置对话框（Key 密码形式/测试连接/自动同步启停与间隔/最近同步状态）；API 任务群对话框；主任务表追加显示名称（API编号_任务标题）/外部任务ID/同步时间/外部状态 4 列（前 8 列不变）；按外部 ID 查询；自动同步定时器按开关启停；同步提示含七项统计；STATUS_LABELS 增 paused/stopped/completed/cancelled。
+
+### 测试（P1）
+- **test(sync)**（`da48871be9b6e4db0f34344e13677de27ab51fe3`）：tests/test_api_sync.py 新增 74 项（API 配置 13/同步引擎 11/节点规则 8/自动同步 5/任务群 8/外部状态 14/迁移兼容 5/展示 3/GUI 7）；test_send_safety 迁移用例版本断言改引用 SCHEMA_VERSION 并增强 v6 列断言（唯一旧测试适配，书面豁免见测试报告第三节）。旧 199 项全保留、无删除/跳过/放宽。
+
+### 如实记录的限制
+- **全部同步验证为 MockTaskAdapter 模拟数据**：无真实 API 文档，未发起任何真实请求，不得解读为真实平台已接入。真实字段映射/状态值/分页/鉴权待文档。
+- API Key 明文存储（加密未实现）；群名映射管理界面预留；端到端 exactly-once 未实现（沿用 needs_review 兜底）。
+- 单节点 wxid 规则与 0.1.5/0.1.5.1 发送安全机制（授权/租约/心跳/fencing/核验存活守卫/节点修改安全取消）零回退。
+
+### 测试记录（真实执行）
+- `python -m compileall -q taskpilot tests main.py` → 通过。
+- `python -X utf8 -m unittest discover -s tests -v` → **Ran 273 tests in 54.958s OK**（core27/reliability37/stability17/gui20/node_rule44/send_safety54/api_sync74）。
+- 专项 `python -X utf8 -m unittest tests.test_api_sync -v` → Ran 74 tests in 11.729s OK。完整日志 docs/测试日志_0.1.6.md。
+- windows 原生冒烟通过（标题 0.1.6、主表 12 列、两对话框、安全关闭）；ZIP 解压独立复验见 docs/测试报告_0.1.6.md 与交付记录。
+- 测试过程问题如实记录：GUI 测试 tearDown 信号竞态崩溃已修复；两处新测试预期错误与一处恒真断言已修正（见测试报告第四节）。
+
+### 新增文档
+- docs/新增功能说明_0.1.6.md（含模拟真实对照表）、docs/测试报告_0.1.6.md（五类标注）、docs/测试日志_0.1.6.md、docs/文件修改清单_0.1.6.md、docs/已知问题与下一步建议_0.1.6.md、docs/PR材料_TP-016.md；数据库迁移与状态机说明追加第八章 v6。
+
+### 删除
+- 无文件删除、无测试删除/跳过/放宽（1 处旧迁移版本断言适配并增强，书面豁免）。
+
 ## 0.1.5.1 开发测试版（2026-12-22）——TP-015-FIX01 保守执行保护补强
 
 基线：0.1.5 复审修复 HEAD 36e5fea62074f00915752f37b11bbd2cb35de899。分支 `feature/TP-015-send-safety` 继续增量修复。**本轮无数据库结构变更（沿用 v5）**，历史数据零删改。全量 **199 项 OK**（192 基线+7 新增）。**完成后仅提交功能分支，不合并 PR，待审核。**
