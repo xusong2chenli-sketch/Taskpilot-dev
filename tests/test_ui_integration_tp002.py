@@ -128,11 +128,14 @@ class UiBase(unittest.TestCase):
 
 class DashboardStatsConsistency(UiBase):
     def test_empty_state_shows_zero_and_empty_hint(self):
+        # 【书面豁免 TP-UI-003】工作台改四张今日口径卡＋扩展统计行（任务书 §3.3/§11）：
+        # card_all 由 extra_stats 文本承接，全库统计改用 repo.workbench_stats。
         page = self.win.pages["dashboard"]
         page.refresh()
-        stats = self.repo.dashboard_stats(datetime.now().strftime("%Y-%m-%d"))
+        stats = self.repo.workbench_stats(datetime.now().strftime("%Y-%m-%d"))
         self.assertEqual(stats["all_total"], 0)
-        self.assertEqual(page.card_all.value_label.text(), "0")
+        self.assertIn("全库任务 0", page.extra_stats.text())
+        self.assertEqual(page.card_today.value_label.text(), "0")
         self.assertEqual(page.table.rowCount(), 0)
         self.assertFalse(page.empty.isHidden())
 
@@ -144,17 +147,21 @@ class DashboardStatsConsistency(UiBase):
         t4 = self.make_task(scheduled_at=PAST); self.repo.set_status(t4, "needs_review")
         page = self.win.pages["dashboard"]
         page.refresh()
-        stats = self.repo.dashboard_stats(datetime.now().strftime("%Y-%m-%d"))
-        self.assertEqual(page.card_all.value_label.text(), str(stats["all_total"]))
+        # 【书面豁免 TP-UI-003】四卡为今日口径（today_success/today_failed/today_waiting），
+        # 全库/执行中/待核验在 extra_stats 如实展示；断言仍逐卡对照 SQLite 真实统计。
+        stats = self.repo.workbench_stats(datetime.now().strftime("%Y-%m-%d"))
+        self.assertIn(f"全库任务 {stats['all_total']}", page.extra_stats.text())
+        self.assertIn(f"待人工核验 {stats['review_total']}", page.extra_stats.text())
         self.assertEqual(page.card_today.value_label.text(), str(stats["today_total"]))
-        self.assertEqual(page.card_success.value_label.text(), str(stats["success_total"]))
-        self.assertEqual(page.card_waiting.value_label.text(), str(stats["waiting_total"]))
-        self.assertEqual(page.card_failed.value_label.text(), str(stats["failed_total"]))
-        self.assertEqual(page.card_review.value_label.text(), str(stats["review_total"]))
+        self.assertEqual(page.card_success.value_label.text(), str(stats["today_success"]))
+        self.assertEqual(page.card_waiting.value_label.text(), str(stats["today_waiting"]))
+        self.assertEqual(page.card_failed.value_label.text(), str(stats["today_failed"]))
         self.assertEqual(stats["all_total"], 4)
 
     def test_cards_refresh_after_status_change(self):
-        tid = self.make_task(scheduled_at=FUTURE)
+        # 【书面豁免 TP-UI-003】四卡为今日口径：夹具计划时间改用今日，
+        # 状态变化→卡片随之变化的断言意图不变。
+        tid = self.make_task(scheduled_at=datetime.now().strftime("%Y-%m-%dT%H:%M:%S"))
         page = self.win.pages["dashboard"]
         page.refresh()
         self.assertEqual(page.card_waiting.value_label.text(), "1")
@@ -522,7 +529,8 @@ class NodeRuleIntact(UiBase):
 class ErrorHandling(UiBase):
     def test_dashboard_refresh_error_no_crash(self):
         page = self.win.pages["dashboard"]
-        with patch.object(self.repo, "dashboard_stats", side_effect=RuntimeError("db down")), \
+        # 【书面豁免 TP-UI-003】工作台统计改走 repo.workbench_stats，注入同一异常验证不崩溃
+        with patch.object(self.repo, "workbench_stats", side_effect=RuntimeError("db down")), \
              patch.object(QMessageBox, "warning") as warn:
             page.refresh()
             self.assertTrue(warn.called)

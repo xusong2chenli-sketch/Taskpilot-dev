@@ -160,15 +160,18 @@ class DashboardRealDataTests(UiBase):
         self.repo.set_status(t4, "needs_review")
         page = self.win.pages["dashboard"]
         page.refresh()
-        stats = self.repo.dashboard_stats(datetime.now().strftime("%Y-%m-%d"))
+        # 【书面豁免 TP-UI-003】四卡为今日口径（§3.3/§11），待核验计数移入 extra_stats；
+        # 断言仍逐卡对照 SQLite 真实统计，禁止固定假数据的原则不变。
+        stats = self.repo.workbench_stats(datetime.now().strftime("%Y-%m-%d"))
         self.assertEqual(page.card_today.value_label.text(), str(stats["today_total"]))
-        self.assertEqual(page.card_success.value_label.text(), str(stats["success_total"]))
-        self.assertEqual(page.card_waiting.value_label.text(), str(stats["waiting_total"]))
-        self.assertEqual(page.card_failed.value_label.text(), str(stats["failed_total"]))
-        self.assertEqual(page.card_review.value_label.text(), str(stats["review_total"]))
+        self.assertEqual(page.card_success.value_label.text(), str(stats["today_success"]))
+        self.assertEqual(page.card_waiting.value_label.text(), str(stats["today_waiting"]))
+        self.assertEqual(page.card_failed.value_label.text(), str(stats["today_failed"]))
+        self.assertIn(f"待人工核验 {stats['review_total']}", page.extra_stats.text())
         self.assertEqual(stats["today_total"], 1)
-        self.assertEqual(stats["success_total"], 1)
-        self.assertEqual(stats["waiting_total"], 1)
+        self.assertEqual(stats["today_success"], 0)
+        self.assertEqual(stats["today_waiting"], 1)
+        self.assertEqual(stats["review_total"], 1)
         # 数据变化后卡片随之变化
         self.make_task(scheduled_at=today)
         page.refresh()
@@ -188,12 +191,16 @@ class DashboardRealDataTests(UiBase):
             self.assertEqual(row_arg["id"], tid)
 
     def test_run_status_shows_real_node_and_mock_sync(self):
+        # 【书面豁免 TP-UI-003】run_status_label 由「系统运行状态卡＋底部控制栏」承接（§11）：
+        # 节点 wxid/模拟模式/平台未连接状态仍须来自真实服务口径。
         page = self.win.pages["dashboard"]
         page.refresh()
-        text = page.run_status_label.text()
-        self.assertIn(self.NODE_WXID, text)
-        self.assertIn("模拟数据源", text)
-        self.assertIn("未连接外部平台", text)
+        self.assertIn(self.NODE_WXID, page.control_node_label.text())
+        self.assertIn("模拟模式", page.control_node_label.text())
+        sync_state = page.system_labels["sync"][1].text()
+        self.assertIn("未配置", sync_state)  # 夹具未配置外部平台：如实显示，不伪造已连接
+        self.assertIn("模拟", page.system_labels["sender"][1].text())
+        self.assertIn("未接入", page.system_labels["license"][1].text())
 
 
 class ApiKeySafetyTests(UiBase):
@@ -352,7 +359,7 @@ class WindowBehaviorTests(UiBase):
         self.assertEqual(self.win.size().width(), 1280)
         self.assertEqual(self.win.size().height(), 800)
         self.assertIn("TaskPilot", self.win.windowTitle())
-        self.assertIn("0.1.8", self.win.windowTitle())  # 0.1.8 版本收口同步更新（书面豁免，见测试报告）
+        self.assertIn("0.1.9", self.win.windowTitle())  # 【书面豁免 TP-UI-003】0.1.9 版本收口同步更新（见测试报告）
 
     def test_maximize_and_restore(self):
         self.win.show()
