@@ -1,7 +1,7 @@
 # TaskPilot 项目状态
-- 当前版本：0.1.6 开发测试版（TP-016 外部平台任务同步基础模块 + **TP-UI-001 正式版 UI 框架**完成，**待审核，未认定正式通过，不得提前合并**）
-- 基线：0.1.5.1 HEAD 9b0095487477fdea1b084e17da86203a38b9751e（feature/TP-015-send-safety，**尚未通过审核、未合并 develop**）；新分支 feature/TP-016-api-sync-foundation 基于该 HEAD 创建
-- 主题：外部平台任务同步基础模块与 API 任务群配置（增量开发，未推倒重写，未删既有功能，未改授权规则，发送安全机制零回退）
+- 当前版本：0.1.7 开发测试版（**TP-UI-002 业务页面与 SQLite 数据服务集成**完成，**待审核，未认定正式通过，不得提前合并**）
+- 基线：TP-UI-001 收口 HEAD 1ece6a7ac2fef5e27a5dbd05b2a2e74fd06b1baa（feature/TP-016-api-sync-foundation，**尚未通过审核、未合并 develop**）；新分支 feature/TP-UI-002-service-integration 基于该 HEAD 创建
+- 主题：UI 框架与业务服务/SQLite 打通（界面→服务→数据库→刷新；增量开发，未推倒重写，未删既有功能，**本轮零数据库迁移**，发送安全机制与单节点规则零回退）
 - Python：3.11+（本轮测试实际执行环境 Python 3.14.6）
 - UI：PySide6_Essentials 6.12.1 + shiboken6 6.12.1（技术栈未变）
 - 数据库：SQLite，结构版本 **6**（v3→v4→v5→v6 只增不改不删；v0 旧库逐级自动迁移，数据零丢失；v6 为 TP-016 外部任务快照/状态日志表+tasks 外部字段+两配置键）
@@ -47,6 +47,14 @@
 6. **零数据库迁移**（沿用 v6）；app_settings 运行时键 ui_settings（默认值回退）。单节点规则与发送安全零回退；页面切换不重复建连接/起线程（专项断言）。
 7. **测试**：tests/test_ui_framework.py 30 项（提交 b20e22537acf0aa04688253a4aa321e87194c067）；全量 **303 项 OK（69.286s）**，旧 273 项零适配零豁免；windows 冒烟 SMOKE_OK + 11 张截图（docs/ui_screenshots_0.1.6/）。
 8. **界面基准**：docs/UI设计规范_TP-UI-001.md 为后续所有版本长期基准；未实现功能一律"未接入/模拟/开发测试状态"标注，不得包装成已实现。
+
+## TP-UI-002 轮（0.1.7，2026-12-22）
+1. **服务层集成基础**：APP_VERSION 0.1.7；record_sync_result 九键持久化（兼容旧四键）；TaskGroupService 映射 add/update/remove+operation_log（上限 200，中文操作文案，ValueError 业务校验）；search_send_logs 外部编号双来源匹配。提交 5482b6883e2004b3108543f04b2876c635c96913。
+2. **业务页面接入**：工作台六卡片（新增任务总数）真实统计；任务搜索双字段+详情创建时间；同步页七项统计+手动同步防重复（done/error/busy-skipped 全路径恢复，修复 busy 分支缺口）+模拟/明文警示；群配置 CRUD+删除二次确认+操作记录表；发送记录模拟标注+任务详情入口；核验防重复（finally 恢复）零绕过存活守卫；节点变更记录表；feedback.report_error 统一异常八页面接入。提交 6cad774e1c319f9e31108c2fb5f8c0cdb8b25a39。
+3. **零迁移**：SCHEMA_VERSION 保持 6；操作记录存 api_task_group_config JSON（旧配置缺键兜底空数组）、九键统计存 api_config JSON；v5→v6 升级界面可见历史专项验证。
+4. **测试**：tests/test_ui_integration_tp002.py 34 项（提交 1e6570119c65034751ff23d8ce6004e85514937c）；全量 **337 项 OK（87.260s）**；旧 303 项仅 1 处标题版本断言书面豁免；windows 冒烟 SMOKE_OK+11 张截图 docs/ui_screenshots_0.1.7/。首跑两问题如实记录（模态桩缺失挂起=测试缺陷；外部编号搜索失败=实现缺陷已修）。
+5. **待处理问题延续**：发送安全（模拟发送无法物理确认执行者停止，exactly-once 未实现）与 API Key 明文存储**继续保留清单，未标记已解决**。
+6. **设计边界**：本地毫秒级短查询 GUI 线程同步执行；耗时同步/调度 QThread 后台+队列信号回 GUI+关闭限时收尾（沿用 TP-UI-001 基线，未做破坏性异步重构）。
 
 ## 已真实实现（0.1.2/0.1.3/0.1.4 建立，本轮全部保留）
 - 原子认领（条件 UPDATE+SQLite 写锁）+claimed_at 凭据；终态与日志同事务；finalize 凭据校验

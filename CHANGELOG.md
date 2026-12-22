@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## 0.1.7 开发测试版（2026-12-22）——TP-UI-002 业务页面与 SQLite 数据服务集成
+
+基线：TP-UI-001 收口 HEAD `1ece6a7ac2fef5e27a5dbd05b2a2e74fd06b1baa`（feature/TP-016-api-sync-foundation，**尚未通过审核、未合并 develop**）。新分支 `feature/TP-UI-002-service-integration` 增量开发，未推倒重写。**本轮零数据库迁移（沿用 v6）**：群配置操作记录与九键同步统计均存既有 app_settings JSON 键内，旧库直接兼容。单节点 wxid 规则与发送安全机制零回退；旧 303 项测试零删除/跳过/放宽（仅 1 处窗口标题版本断言书面豁免）。全量 **337 项 OK（87.260s）**＝303 基线 + 34 集成专项。**完成后仅推送功能分支，不合并 PR，待审核。**
+
+### 新增
+- **feat(service)**（`5482b6883e2004b3108543f04b2876c635c96913`，4 文件 +128/−18）：APP_VERSION 0.1.7；record_sync_result 扩展九键持久化（fetched/inserted/skipped/duplicate_skipped/wxid_mismatch/wxid_empty/format_error/failed/simulated，保留旧四键兼容）；TaskGroupService 映射 add/update/remove + operation_log 留痕（上限 200 条，操作文案中文，空/重复/不存在抛 ValueError）；search_send_logs 外部编号双来源匹配（send_logs.external_task_id OR tasks.external_task_id）。
+- **feat(ui)**（`6cad774e1c319f9e31108c2fb5f8c0cdb8b25a39`，9 文件 +462/−93）：工作台第六卡片"任务总数"+口径注明；任务详情增创建时间+搜索双字段 placeholder；同步页七项统计文案+手动同步防重复（done/error/busy-skipped 全路径恢复按钮，修复 busy 分支不恢复缺口）+模拟与明文警示；群配置页重写（映射 CRUD+删除二次确认默认 No+操作记录表 5 列+_acquire/_release 防重复）；发送记录"成功（模拟）/失败（模拟）"+任务详情入口；核验操作期间禁用按钮 finally 恢复+安全拒绝提示；节点页变更记录表（最近 50 条倒序）；feedback.report_error 统一异常（用户可读+logger.exception），八页面与主窗口刷新全接入。
+- **test(ui)**（`1e6570119c65034751ff23d8ce6004e85514937c`，+630/−1）：tests/test_ui_integration_tp002.py 34 项（工作台一致性3/任务搜索筛选详情4/慢同步GUI存活3/API配置持久化3/群CRUD4/记录查询2/核验真实服务4/节点规则3/异常处理7/旧库升级1）；test_ui_framework 标题断言 0.1.7 适配（唯一书面豁免）。
+
+### 测试记录（真实执行）
+- `python -m compileall -q taskpilot tests main.py` → 通过。
+- 专项 `python -X utf8 -m unittest tests.test_ui_integration_tp002 -v`（offscreen）→ **Ran 34 tests in 12.528s OK**。
+- 全量 `python -X utf8 -m unittest discover -s tests -v`（offscreen）→ **Ran 337 tests in 87.260s OK**（core27/reliability37/stability17/gui20/node_rule44/send_safety54/api_sync74/ui_framework30/ui_integration34）。
+- windows 真实平台冒烟 SMOKE_OK pages=11（启动/十页切换/最大化还原/缩放/安全关闭）；11 张截图 docs/ui_screenshots_0.1.7/。
+- 测试过程问题如实记录：首跑模态框未加桩挂起（测试缺陷，加桩修复）；发送记录外部编号搜索失败（实现缺陷，修 repository 双来源匹配，不放宽测试）。详见测试报告第二节。
+
+### 新增文档
+- docs/测试报告_TP-UI-002.md、测试日志_TP-UI-002.md（337 项逐条全文）、新增测试日志_TP-UI-002.md（34 项全文）、冒烟日志_TP-UI-002.md、文件修改清单_TP-UI-002.md、新增功能说明_TP-UI-002.md（含零迁移说明+启动操作）、已知问题与下一步建议_TP-UI-002.md（含模拟真实对照表）、PR材料_TP-UI-002.md；原始 .log 三件随 ZIP 交付（.gitignore 排除 *.log）。
+
+### 如实记录的限制
+- 发送/同步仍为模拟（界面明确标注）；**发送安全问题与 API Key 明文存储继续保留在待处理问题清单，未标记已解决**；端到端 exactly-once 未实现；操作记录为配置内 JSON 留痕（上限 200 条）非独立审计表；本地毫秒级短查询在 GUI 线程同步执行（耗时同步/调度走 QThread 后台）。
+
+### 删除
+- 无文件删除、无测试删除/跳过/放宽（除 1 处版本断言书面豁免）。
+
 ## 0.1.6 增量：TP-UI-001 正式版 UI 设计规范与框架（2026-12-22）
 
 基线：TP-016 收口 HEAD `58219f7c5ed89ce605ed9b80816d941b1357357e`（feature/TP-016-api-sync-foundation）。**版本保持 0.1.6，同分支同 ZIP 增量交付，不另起分支**（任务书 §10）。**本轮零数据库迁移（沿用 v6）**；单节点 wxid 规则与发送安全机制零回退；旧 273 项测试零删除/跳过/放宽、零豁免。全量 **303 项 OK（69.286s）**＝273 基线 + 30 界面专项。**完成后仅推送功能分支，不合并 PR，待审核。**
