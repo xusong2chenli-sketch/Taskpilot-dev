@@ -1,7 +1,8 @@
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
     QTableWidget,QTableWidgetItem,QMessageBox,QDialog,QFormLayout,QLineEdit,QTextEdit,QDateTimeEdit,
-    QComboBox,QSpinBox,QInputDialog,QCheckBox)
-from PySide6.QtCore import QDateTime,QTimer,Signal
+    QComboBox,QSpinBox,QInputDialog,QCheckBox,QStackedWidget,QSystemTrayIcon,QMenu)
+from PySide6.QtCore import QDateTime,QTimer,Signal,Qt
+from PySide6.QtGui import QIcon,QPixmap,QPainter,QColor
 from ..config import APP_VERSION
 from ..models import Task,task_display_name
 from ..services.task_service import TaskService
@@ -14,15 +15,25 @@ from ..services.review_service import ReviewService
 from ..services.api_config_service import ApiConfigService
 from ..services.task_group_service import TaskGroupService
 from ..workers import SchedulerWorker,SyncWorker,BackgroundRunner
+# TP-UI-001：统一壳组件与页面（STATUS_LABELS/status_label 唯一定义处迁至 status_badge，
+# 此处导入保持 main_window 命名空间同名，旧测试 patch/引用兼容）
+from .components.sidebar import Sidebar
+from .components.topbar import TopBar
+from .components.status_badge import STATUS_LABELS,status_label
+from .styles import theme
+from .styles.theme import apply_theme
+from .pages.dashboard_page import DashboardPage
+from .pages.task_page import TaskPage,TaskDetailDialog
+from .pages.schedule_page import SchedulePage
+from .pages.group_page import GroupPage
+from .pages.sync_page import SyncPage
+from .pages.history_page import HistoryPage
+from .pages.review_page import ReviewPage
+from .pages.node_page import NodePage
+from .pages.license_page import LicensePage
+from .pages.settings_page import SettingsPage,load_ui_settings
 
-# 状态中文显示映射（0.1.2 新增 sending/retry_wait；0.1.5 新增 needs_review；
-# 0.1.6 新增外部状态映射落点 paused/stopped/completed/cancelled，均不可被调度领取）
-STATUS_LABELS={"pending":"待发送","sending":"发送中","retry_wait":"等待重试",
-               "simulated":"已模拟发送","failed":"失败","needs_review":"待人工核验",
-               "paused":"已暂停","stopped":"已停止","completed":"已完成","cancelled":"已取消"}
-
-def status_label(status:str)->str:
-    return STATUS_LABELS.get(status,status)
+# 状态中文显示映射已迁至 components/status_badge.py（顶部导入，命名空间保持兼容）
 
 class TaskDialog(QDialog):
     def __init__(self, parent=None, row=None):
@@ -485,45 +496,48 @@ class MainWindow(QMainWindow):
                               api_config=self.api_config, task_group=self.task_group)
         self._last_sync_summary="尚未同步"; self._last_schedule_summary="尚未运行"
         self._manual_sync_pending=False
-        self.setWindowTitle(f"TaskPilot - 开发测试版 {APP_VERSION}"); self.resize(1150,700)
-        self.setStyleSheet("QMainWindow{background:#f4f8fc} QPushButton{background:#2878c8;color:white;padding:8px 16px;border:0;border-radius:4px} QTableWidget{background:white}")
-        central=QWidget(); self.setCentralWidget(central); layout=QVBoxLayout(central)
-        title=QLabel("TaskPilot 任务中心"); title.setStyleSheet("font-size:24px;font-weight:bold;color:#174a78;padding:12px")
-        warning=QLabel("开发测试版：企业微信发送与任务同步当前均为模拟功能，不会真实发送消息、不连接外部平台。真实 API 与授权服务尚未接入。")
-        warning.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:10px")
-        layout.addWidget(title); layout.addWidget(warning)
-        bar=QHBoxLayout()
-        for label,slot in [("新增任务",self.add_task),("编辑任务",self.edit_task),("删除任务",self.delete_task),
-                           ("模拟同步",self.manual_sync),("刷新",self.refresh),("节点配置",self.open_node_config),
-                           ("待核验任务",self.open_review),("发送日志",self.open_logs),("同步设置",self.open_settings),
-                           ("外部平台配置",self.open_api_config),("API任务群",self.open_task_group)]:
-            b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        self.setWindowTitle(f"TaskPilot - 开发测试版 {APP_VERSION}"); self.resize(1280,800)
+        apply_theme(self)  # TP-UI-001：统一主题（styles/theme.py 唯一来源）
+        # ---- 既有控件：属性/信号保持兼容，由对应页面组装布局 ----
         self.auto_sync_button=QPushButton(); self.auto_sync_button.clicked.connect(self.toggle_auto_sync)
-        bar.addWidget(self.auto_sync_button)
-        layout.addLayout(bar)
-        # 筛选行：状态下拉 + 群名称搜索 + wxid 搜索
-        filter_bar=QHBoxLayout()
-        filter_bar.addWidget(QLabel("状态筛选"))
         self.status_filter=QComboBox(); self.status_filter.addItem("全部","")
         for value,label in STATUS_LABELS.items(): self.status_filter.addItem(label,value)
-        self.status_filter.currentIndexChanged.connect(self.refresh); filter_bar.addWidget(self.status_filter)
-        filter_bar.addWidget(QLabel("群名称"))
+        self.status_filter.currentIndexChanged.connect(self.refresh)
         self.group_search=QLineEdit(); self.group_search.setPlaceholderText("按群名称模糊搜索")
-        self.group_search.textChanged.connect(self.refresh); filter_bar.addWidget(self.group_search)
-        filter_bar.addWidget(QLabel("wxid"))
+        self.group_search.textChanged.connect(self.refresh)
         self.wxid_search=QLineEdit(); self.wxid_search.setPlaceholderText("按账号标识模糊搜索")
-        self.wxid_search.textChanged.connect(self.refresh); filter_bar.addWidget(self.wxid_search)
-        filter_bar.addWidget(QLabel("外部任务ID"))
+        self.wxid_search.textChanged.connect(self.refresh)
         self.external_search=QLineEdit(); self.external_search.setPlaceholderText("按外部任务 ID/标题查询")
-        self.external_search.textChanged.connect(self.refresh); filter_bar.addWidget(self.external_search)
-        layout.addLayout(filter_bar)
+        self.external_search.textChanged.connect(self.refresh)
         # 0.1.6：前 8 列列序保持不变（兼容既有界面约定），追加外部任务展示列
         self.table=QTableWidget(0,12); self.table.setHorizontalHeaderLabels(["ID","账号 wxid","群名称","消息内容","计划时间","状态","重试次数","来源","显示名称","外部任务ID","同步时间","外部状态"]); self.table.setSelectionBehavior(QTableWidget.SelectRows); self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        layout.addWidget(self.table)
-        # 同步/调度运行状态提示
+        self.table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
         self.sync_status=QLabel(); self.schedule_status=QLabel()
-        for lab in (self.sync_status,self.schedule_status): lab.setStyleSheet("color:#174a78;padding:2px 12px")
-        layout.addWidget(self.sync_status); layout.addWidget(self.schedule_status)
+        # ---- TP-UI-001 统一壳：左侧导航 + 顶部状态栏 + 中央页面堆栈 ----
+        # 页面共享同一 repo 实例（db.transaction() 每次独立短连接），切换页面不新建连接/线程
+        self._ui_settings=load_ui_settings(repo)
+        self._force_quit=False
+        self.sidebar=Sidebar(); self.topbar=TopBar(); self.stack=QStackedWidget()
+        self.pages={"dashboard":DashboardPage(self),"tasks":TaskPage(self),
+                    "schedule":SchedulePage(self),"groups":GroupPage(self),
+                    "sync":SyncPage(self),"history":HistoryPage(self),
+                    "review":ReviewPage(self),"node":NodePage(self),
+                    "license":LicensePage(self),"settings":SettingsPage(self)}
+        for page in self.pages.values(): self.stack.addWidget(page)
+        self.dashboard_page=self.pages["dashboard"]; self.task_page=self.pages["tasks"]
+        self.sync_page=self.pages["sync"]; self.settings_page=self.pages["settings"]
+        self.sidebar.page_selected.connect(self.switch_page)
+        self.topbar.minimize_requested.connect(self.minimize_to_tray)
+        self.dashboard_page.task_detail_requested.connect(self.show_task_detail)
+        central=QWidget(); self.setCentralWidget(central)
+        root=QHBoxLayout(central); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
+        root.addWidget(self.sidebar)
+        workspace=QWidget(); workspace.setObjectName("Workspace")
+        wl=QVBoxLayout(workspace); wl.setContentsMargins(0,0,0,0); wl.setSpacing(0)
+        wl.addWidget(self.topbar); wl.addWidget(self.stack,1)
+        root.addWidget(workspace,1)
+        self._init_tray()
+        self.stack.setCurrentWidget(self.dashboard_page); self.sidebar.set_current("dashboard")
         self._update_status_labels(); self._update_node_status()
         # 0.1.4：启动即检查节点配置，未配置/待确认明显提示（调度入口另有门控双保险）
         QTimer.singleShot(0,self._check_node_on_startup)
@@ -550,6 +564,7 @@ class MainWindow(QMainWindow):
         if self.api_config.get_config().get("auto_sync_enabled",True): self.sync_timer.start()
         self._update_auto_sync_button()
         self.refresh()
+        self.dashboard_page.refresh()
 
     # ---- 状态提示 ----
     def _set_sync_summary(self,text): self._last_sync_summary=text; self._update_status_labels()
@@ -557,6 +572,15 @@ class MainWindow(QMainWindow):
     def _update_status_labels(self):
         self.sync_status.setText(f"同步状态：{self._last_sync_summary}（间隔 {self.settings.get_sync_interval()} 秒，模拟数据源）")
         self.schedule_status.setText(f"调度状态：{self._last_schedule_summary}（每 5 秒后台扫描，模拟发送）")
+        self._refresh_topbar()
+    def _refresh_topbar(self):
+        """TP-UI-001：顶部状态栏从真实服务读取节点/同步状态（企微登录固定标注未接入）。"""
+        if getattr(self,"topbar",None) is None: return
+        node=self.node_service.get_node()
+        config=self.api_config.get_config()
+        self.topbar.refresh(node["state"],node.get("wxid") or "",
+                            bool(config.get("auto_sync_enabled",True)),
+                            config.get("last_sync_at") or "",self.settings.get_sync_interval())
     def _update_node_status(self):
         node=self.node_service.get_node()
         if node["state"]=="configured" and node["wxid"]:
@@ -565,6 +589,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("节点待确认：存在多个历史账号，任务执行已暂停，请在节点配置中选定唯一节点")
         else:
             self.statusBar().showMessage("节点未配置：请先在「节点配置」中设置本机唯一节点 wxid（配置前不执行任务）")
+        self._refresh_topbar()
     def _check_node_on_startup(self):
         """启动检查：未配置/待确认弹提示引导配置（不阻塞窗口，调度入口已门控）。"""
         node=self.node_service.get_node()
@@ -603,6 +628,8 @@ class MainWindow(QMainWindow):
         self._set_sync_summary(summary)
         if result.get("inserted") or result.get("status_changes"): self.refresh()
         self.statusBar().showMessage(summary)
+        if getattr(self,"stack",None) is not None and self.stack.currentWidget() is self.sync_page:
+            self.sync_page.refresh_status()
         if self._manual_sync_pending:
             self._manual_sync_pending=False
             QMessageBox.information(self,"模拟同步结果",
@@ -642,6 +669,21 @@ class MainWindow(QMainWindow):
     def open_api_config(self):
         """0.1.6：外部平台配置入口（保存后同步开关/间隔立即生效）。"""
         ApiConfigDialog(self,self.api_config,self.settings).exec()
+        self.apply_sync_settings()
+    def open_task_group(self):
+        """0.1.6：API 任务群配置入口。"""
+        TaskGroupDialog(self,self.task_group).exec()
+
+    # ---- TP-UI-001：页面切换 / 同步设置 / 窗口行为 / 托盘 ----
+    def switch_page(self,key):
+        """导航切换：只切换堆栈页并刷新该页，不新建线程、不新建数据库连接。"""
+        page=self.pages.get(key)
+        if page is None: return
+        self.stack.setCurrentWidget(page)
+        self.sidebar.set_current(key)
+        page.refresh()
+    def apply_sync_settings(self):
+        """按当前配置应用同步间隔与自动同步启停（同步页保存/外部平台配置共用）。"""
         config=self.api_config.get_config()
         self.sync_timer.setInterval(self.settings.get_sync_interval()*1000)
         if config.get("auto_sync_enabled",True):
@@ -649,9 +691,46 @@ class MainWindow(QMainWindow):
         else:
             self.sync_timer.stop()
         self._update_auto_sync_button(); self._update_status_labels()
-    def open_task_group(self):
-        """0.1.6：API 任务群配置入口。"""
-        TaskGroupDialog(self,self.task_group).exec()
+    def reload_ui_settings(self):
+        """系统设置页保存窗口行为后重新加载（持久化于 app_settings.ui_settings）。"""
+        self._ui_settings=load_ui_settings(self.repo)
+    def show_task_detail(self,tid):
+        """首页最近任务双击 → 任务详情（只读）。"""
+        row=self.repo.get(tid)
+        if row is None:
+            QMessageBox.information(self,"无法查看","任务不存在或已被删除"); self.refresh(); return
+        TaskDetailDialog(self,row).exec()
+    def _init_tray(self):
+        """系统托盘：蓝底 T 图标；双击恢复窗口；右键菜单显示/退出。"""
+        pm=QPixmap(32,32); pm.fill(QColor(theme.PRIMARY))
+        painter=QPainter(pm); painter.setPen(QColor("#FFFFFF"))
+        font=painter.font(); font.setBold(True); font.setPixelSize(20); painter.setFont(font)
+        painter.drawText(pm.rect(),Qt.AlignCenter,"T"); painter.end()
+        self.tray=QSystemTrayIcon(QIcon(pm),self)
+        self.tray.setToolTip(f"TaskPilot 开发测试版 {APP_VERSION}")
+        menu=QMenu(self)
+        menu.addAction("显示主窗口",self._restore_from_tray)
+        menu.addSeparator()
+        menu.addAction("退出",self._quit_from_tray)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+    def _on_tray_activated(self,reason):
+        if reason in (QSystemTrayIcon.DoubleClick,QSystemTrayIcon.Trigger):
+            self._restore_from_tray()
+    def _restore_from_tray(self):
+        self.showNormal(); self.raise_(); self.activateWindow()
+    def _quit_from_tray(self):
+        self._force_quit=True; self.close()
+    def minimize_to_tray(self):
+        """顶部栏「最小化到托盘」：设置允许且托盘可用时隐藏窗口，否则普通最小化。"""
+        if self._ui_settings.get("minimize_to_tray",True) and self.tray.isVisible():
+            self.hide()
+            self.tray.showMessage("TaskPilot","程序已最小化到系统托盘，后台调度与同步继续运行。双击托盘图标可恢复窗口。",
+                                  QSystemTrayIcon.Information,3000)
+        else:
+            self.showMinimized()
+
     def toggle_auto_sync(self):
         """暂停/恢复自动同步（持久化到 API 配置；手动同步不受影响）。"""
         enabled=bool(self.api_config.get_config().get("auto_sync_enabled",True))
@@ -671,6 +750,13 @@ class MainWindow(QMainWindow):
                                  group_keyword=self.group_search.text(),
                                  wxid_keyword=self.wxid_search.text(),
                                  external_keyword=self.external_search.text())
+        # TP-UI-001：时间筛选（界面层按计划时间字符串区间过滤，不改服务层查询）
+        tp=getattr(self,"task_page",None)
+        if tp is not None:
+            tr=tp.time_range()
+            if tr:
+                lo,hi=tr
+                rows=[r for r in rows if r["scheduled_at"] and lo<=r["scheduled_at"]<=hi]
         self.table.setRowCount(len(rows))
         keys=["id","wxid","group_name","message","scheduled_at","status","retry_count","source"]
         for i,row in enumerate(rows):
@@ -683,6 +769,9 @@ class MainWindow(QMainWindow):
                    row.get("external_status") or "-"]
             for j,text in enumerate(extra,start=len(keys)):
                 self.table.setItem(i,j,QTableWidgetItem(str(text)))
+        if tp is not None: tp.update_empty(len(rows))
+        if getattr(self,"stack",None) is not None and self.stack.currentWidget() is self.dashboard_page:
+            self.dashboard_page.refresh()
     def selected_id(self):
         r=self.table.currentRow()
         return int(self.table.item(r,0).text()) if r>=0 and self.table.item(r,0) else None
@@ -764,7 +853,32 @@ class MainWindow(QMainWindow):
                 "请稍后再次尝试关闭；若长时间无响应，请通过日志排查后台任务。")
 
     def closeEvent(self,event):
-        """退出处理：先停定时器与触发信号，再限时等待后台线程收尾；超时保持窗口重试，不 terminate。"""
+        """退出处理：托盘/询问分支（TP-UI-001）→ 原安全关闭流程。
+        默认 close_action=exit：先停定时器与触发信号，再限时等待后台线程收尾；
+        超时保持窗口重试，不 terminate。"""
+        if not getattr(self,"_closing",False) and not getattr(self,"_force_quit",False):
+            action=self._ui_settings.get("close_action","exit")
+            tray_ok=getattr(self,"tray",None) is not None and self.tray.isVisible()
+            if action=="tray" and tray_ok:
+                event.ignore(); self.hide()
+                self.tray.showMessage("TaskPilot","程序已最小化到系统托盘，后台任务继续运行。双击图标恢复窗口，右键菜单可退出。",
+                                      QSystemTrayIcon.Information,3000)
+                return
+            if action=="ask" and tray_ok:
+                box=QMessageBox(QMessageBox.Question,"关闭 TaskPilot",
+                    "请选择关闭方式：\n退出程序——等待后台任务安全收尾后退出；\n最小化到托盘——窗口隐藏，后台调度与同步继续运行。",
+                    QMessageBox.NoButton,self)
+                b_exit=box.addButton("退出程序",QMessageBox.YesRole)
+                b_tray=box.addButton("最小化到托盘",QMessageBox.NoRole)
+                box.addButton("取消",QMessageBox.RejectRole)
+                box.exec()
+                clicked=box.clickedButton()
+                if clicked is b_tray:
+                    event.ignore(); self.hide()
+                    self.tray.showMessage("TaskPilot","程序已最小化到系统托盘。",QSystemTrayIcon.Information,3000)
+                    return
+                if clicked is not b_exit:
+                    event.ignore(); return
         if not getattr(self,"_closing",False):
             self._begin_shutdown()
             self._shutdown_retries=0
@@ -773,6 +887,7 @@ class MainWindow(QMainWindow):
             self._shutdown_timer.timeout.connect(self._shutdown_retry)
         if self._try_shutdown():
             if hasattr(self,"_shutdown_timer"): self._shutdown_timer.stop()
+            if getattr(self,"tray",None) is not None: self.tray.hide()
             super().closeEvent(event)
             return
         # 超时保护：忽略关闭事件，窗口与 QThread 均保持存活，定时重试收尾

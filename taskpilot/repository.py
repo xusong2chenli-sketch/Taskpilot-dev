@@ -380,3 +380,55 @@ class TaskRepository:
                     from_status,to_status,reason) VALUES(?,?,?,?,?,?,?)""",
                 (task_id, external_task_id, source, external_status, from_status, new_status, reason))
             return True
+
+    # ---- TP-UI-001：工作台首页真实统计 / 发送记录查询（只读，不改表结构） ----
+
+    def dashboard_stats(self, today: str) -> dict:
+        """首页数据卡片统计（全部来自 SQLite 真实数据，禁止固定假数据）。
+
+        口径：today_total=计划时间(scheduled_at)在今日的任务数；
+        success_total=累计已成功（simulated/completed 终态）；
+        waiting_total=累计等待执行（pending/retry_wait）；
+        failed_total=累计失败（failed）；review_total=累计待人工核验（needs_review）。
+        today 格式 YYYY-MM-DD（本地日期，与 scheduled_at 前 10 位比较）。"""
+        with self.db.transaction() as c:
+            row = c.execute("""SELECT
+                SUM(CASE WHEN substr(scheduled_at,1,10)=? THEN 1 ELSE 0 END) AS today_total,
+                SUM(CASE WHEN status IN ('simulated','completed') THEN 1 ELSE 0 END) AS success_total,
+                SUM(CASE WHEN status IN ('pending','retry_wait') THEN 1 ELSE 0 END) AS waiting_total,
+                SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed_total,
+                SUM(CASE WHEN status='needs_review' THEN 1 ELSE 0 END) AS review_total,
+                COUNT(*) AS all_total
+                FROM tasks""", (today,)).fetchone()
+        return {k: int(row[k] or 0) for k in
+                ("today_total", "success_total", "waiting_total", "failed_total", "review_total", "all_total")}
+
+    def recent_tasks(self, limit: int = 10) -> list[dict]:
+        """最近任务列表（按最近更新排序），附最近一次发送日志结果（子查询）。"""
+        with self.db.transaction() as c:
+            rows = c.execute("""SELECT t.*,
+                (SELECT l.detail FROM send_logs l WHERE l.task_id=t.id ORDER BY l.id DESC LIMIT 1) AS last_result,
+                (SELECT l.success FROM send_logs l WHERE l.task_id=t.id ORDER BY l.id DESC LIMIT 1) AS last_success
+                FROM tasks t ORDER BY t.updated_at DESC, t.id DESC LIMIT ?""", (int(limit),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def search_send_logs(self, keyword: str = "", success=None, limit: int = 500) -> list[dict]:
+        """发送记录页查询（TP-UI-001 §5.5）：日志 JOIN 任务，附群名/消息摘要/外部编号。
+        keyword 模糊匹配任务ID/群名称/详情；success=None 全部 / True 成功 / False 失败。"""
+        sql = """SELECT l.*, t.group_name AS task_group, t.message AS task_message,
+                t.external_task_id AS task_external_id
+                FROM send_logs l LEFT JOIN tasks t ON t.id=l.task_id WHERE 1=1"""
+        params: list = []
+        if success is not None:
+            sql += " AND l.success=?"
+            params.append(int(bool(success)))
+        if keyword:
+            sql += (" AND (CAST(l.task_id AS TEXT) LIKE ? ESCAPE '\\' OR t.group_name LIKE ? ESCAPE '\\'"
+                    " OR l.detail LIKE ? ESCAPE '\\')")
+            kw = "%" + _escape_like(keyword) + "%"
+            params.extend([kw, kw, kw])
+        sql += " ORDER BY l.id DESC LIMIT ?"
+        params.append(int(limit))
+        with self.db.transaction() as c:
+            rows = c.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]

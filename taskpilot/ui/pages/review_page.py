@@ -1,0 +1,176 @@
+"""人工核验页（TP-UI-001 §5.6）。
+
+展示：任务编号/原执行记录/核验状态/不确定原因/执行者信息/核验操作记录。
+安全边界（必须遵守）：心跳超时 ≠ 原发送线程已停止；本页所有核验操作
+均走 ReviewService（含 _reject_if_executor_alive 存活守卫），绝不绕过
+发送保护、绝不凭心跳失联释放保护允许重新入队。
+"""
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+                               QTableWidget, QHeaderView, QTableWidgetItem, QInputDialog, QMessageBox)
+
+from ...services.review_service import ReviewService
+from ..components.feedback import hint, empty_label, sync_table_empty
+from ..styles import theme
+
+
+class ReviewPage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.review = ReviewService(win.repo)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(theme.SPACING)
+        title = QLabel("人工核验")
+        title.setObjectName("PageTitle")
+        layout.addWidget(title)
+        subtitle = QLabel("发送结果不确定任务的人工处理 · 调度器不会自动重发")
+        subtitle.setObjectName("PageSubtitle")
+        layout.addWidget(subtitle)
+        layout.addWidget(hint("以下任务的实际发送结果无法确认（执行超时/异常中断/节点修改等待超时）。"
+                              "心跳超时不代表原发送线程已停止：执行者仍存活时核验操作会被安全拒绝。"
+                              "宁可等待核验，也不冒险重复发送企业微信消息。", "warn"))
+        self.table = QTableWidget(0, 8)
+        self.table.setHorizontalHeaderLabels(["任务ID", "外部任务编号", "原执行记录ID", "节点wxid",
+                                              "群名称", "最近执行时间", "不确定原因", "核验状态"])
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
+        layout.addWidget(self.table, 1)
+        self.empty = empty_label("暂无待人工核验任务")
+        layout.addWidget(self.empty)
+        bar = QHBoxLayout()
+        for label, slot, kind in [("确认已发送", self.confirm_sent, None),
+                                  ("确认未发送并重新入队", self.confirm_not_sent, "danger"),
+                                  ("查看执行/核验记录", self.view_logs, "secondary"),
+                                  ("待核验任务", self.open_dialog, "secondary"),
+                                  ("刷新", self.refresh, "secondary")]:
+            b = QPushButton(label)
+            if kind:
+                b.setProperty("btnKind", kind)
+            b.clicked.connect(slot)
+            bar.addWidget(b)
+        bar.addStretch(1)
+        layout.addLayout(bar)
+        rl = QLabel("核验操作记录（全部任务，含时间/操作/结果/原因，追加式不删除）")
+        rl.setObjectName("CardTitle")
+        layout.addWidget(rl)
+        self.log_table = QTableWidget(0, 6)
+        self.log_table.setHorizontalHeaderLabels(["核验ID", "任务ID", "操作", "结果", "原因", "时间"])
+        self.log_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.log_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
+        layout.addWidget(self.log_table)
+        self.log_empty = empty_label("暂无核验操作记录")
+        layout.addWidget(self.log_empty)
+
+    def refresh(self):
+        rows = self.review.list_pending()
+        self.table.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            reason = row.get("review_reason") or row.get("last_error") or ""
+            values = [row["id"], row.get("external_task_id") or "-",
+                      row.get("last_execution_id") if row.get("last_execution_id") is not None else "-",
+                      row["wxid"], row["group_name"], row.get("last_execution_at") or "-",
+                      reason, "待人工核验"]
+            for j, v in enumerate(values):
+                self.table.setItem(i, j, QTableWidgetItem(str(v if v is not None else "")))
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.setHorizontalScrollMode(QTableWidget.ScrollPerPixel)
+        for _c, _w in enumerate((70, 150, 110, 130, 140, 165, 240, 110)):
+            self.table.setColumnWidth(_c, _w)
+        sync_table_empty(self.table, self.empty, len(rows))
+        logs = self.win.repo.list_review_logs()[-50:]
+        logs.reverse()
+        action_labels = {"confirm_sent": "确认已发送", "confirm_not_sent": "确认未发送并重新入队"}
+        self.log_table.setRowCount(len(logs))
+        for i, r in enumerate(logs):
+            values = [r["id"], r["task_id"], action_labels.get(r["action"], r["action"]),
+                      r["result"], r["reason"], r["created_at"]]
+            for j, v in enumerate(values):
+                self.log_table.setItem(i, j, QTableWidgetItem(str(v if v is not None else "")))
+        self.log_table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.log_table.setHorizontalScrollMode(QTableWidget.ScrollPerPixel)
+        for _c, _w in enumerate((70, 70, 190, 110, 260, 165)):
+            self.log_table.setColumnWidth(_c, _w)
+        sync_table_empty(self.log_table, self.log_empty, len(logs))
+
+    def selected_id(self):
+        r = self.table.currentRow()
+        return int(self.table.item(r, 0).text()) if r >= 0 and self.table.item(r, 0) else None
+
+    def _ask_reason(self, title, prompt):
+        reason, ok = QInputDialog.getText(self, title, prompt)
+        if not ok:
+            return None
+        reason = reason.strip()
+        if not reason:
+            QMessageBox.warning(self, "原因必填", "核验原因不能为空：请填写核实依据（将写入核验日志）。")
+            return None
+        return reason
+
+    def confirm_sent(self):
+        tid = self.selected_id()
+        if not tid:
+            QMessageBox.information(self, "请先选择", "请先选中一条待核验任务。")
+            return
+        if QMessageBox.question(self, "二次确认：确认已发送",
+                                f"确定任务 {tid} 的消息【已经发送成功】吗？\n\n"
+                                "确认后记录成功结果（终态），程序不会再发送该任务。\n"
+                                "请务必先在企业微信客户端核实消息确实已发出。",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        reason = self._ask_reason("确认已发送", "请填写核验原因（例如：已在企业微信客户端看到该消息）：")
+        if reason is None:
+            return
+        try:
+            ok = self.review.confirm_sent(tid, reason)
+            if ok:
+                QMessageBox.information(self, "核验完成", f"任务 {tid} 已确认发送成功，记录终态，不再重发。")
+            else:
+                QMessageBox.warning(self, "状态已变化", f"任务 {tid} 已不处于待核验状态（可能已被处理），请刷新。")
+            self.refresh()
+            self.win.refresh()
+        except Exception as e:
+            QMessageBox.warning(self, "核验被安全拒绝或失败",
+                                f"{e}\n\n提示：执行者仍存活（心跳新鲜）时不允许核验放行，这是发送保护机制，请稍后再试。")
+
+    def confirm_not_sent(self):
+        tid = self.selected_id()
+        if not tid:
+            QMessageBox.information(self, "请先选择", "请先选中一条待核验任务。")
+            return
+        if QMessageBox.question(self, "二次确认：确认未发送",
+                                f"确定任务 {tid} 的消息【没有发送出去】吗？\n\n"
+                                "确认后任务重新入队，将按正常调度再次执行（仍须与本机节点 wxid 精确匹配）。\n"
+                                "请务必先在企业微信客户端核实消息确实未发出，避免重复发送。\n"
+                                "注意：心跳超时不等于原发送线程已停止，执行者仍存活时本操作会被安全拒绝。",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        reason = self._ask_reason("确认未发送", "请填写核验原因（例如：已在企业微信客户端确认无该消息）：")
+        if reason is None:
+            return
+        try:
+            ok = self.review.confirm_not_sent(tid, reason)
+            if ok:
+                QMessageBox.information(self, "核验完成", f"任务 {tid} 已确认未发送，重新入队等待执行。")
+            else:
+                QMessageBox.warning(self, "状态已变化", f"任务 {tid} 已不处于待核验状态（可能已被处理），请刷新。")
+            self.refresh()
+            self.win.refresh()
+        except Exception as e:
+            QMessageBox.warning(self, "核验被安全拒绝或失败",
+                                f"{e}\n\n提示：执行者仍存活（心跳新鲜）时不允许重新入队，这是发送保护机制，请稍后再试。")
+
+    def open_dialog(self):
+        """0.1.5 版「待核验任务」对话框入口（ReviewDialog），与页内操作等效，
+        均走 ReviewService 存活守卫；保留以兼容既有使用习惯与回归测试。"""
+        self.win.open_review()
+        self.refresh()
+
+    def view_logs(self):
+        tid = self.selected_id()
+        if not tid:
+            QMessageBox.information(self, "请先选择", "请先选中一条待核验任务。")
+            return
+        from ..main_window import ExecutionLogDialog
+        ExecutionLogDialog(self, self.win.repo, tid).exec()

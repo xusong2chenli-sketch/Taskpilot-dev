@@ -46,16 +46,21 @@ class TaskGroupService:
         self.repo.set_setting(API_TASK_GROUP_CONFIG_KEY, json.dumps(config, ensure_ascii=False))
 
     def set_group_name(self, name) -> dict:
-        """设置/修改默认 API 任务群名称（空串=清除默认群名）。"""
+        """设置/修改默认 API 任务群名称（空串=清除默认群名）。
+        TP-UI-001：保存时记录修改时间（JSON 内字段，不改表结构）。"""
+        from datetime import datetime
         config = self.get_config()
         config["default_group_name"] = str(name or "").strip()
+        config["updated_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
         self._save(config)
         logger.info("API 任务群默认群名已设置：%s", config["default_group_name"] or "（空）")
         return self.get_config()
 
     def set_enabled(self, enabled: bool) -> dict:
+        from datetime import datetime
         config = self.get_config()
         config["enabled"] = bool(enabled)
+        config["updated_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
         self._save(config)
         logger.info("API 任务群配置：%s", "启用" if enabled else "停用")
         return self.get_config()
