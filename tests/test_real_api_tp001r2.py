@@ -194,7 +194,11 @@ class SxjobStubBase(unittest.TestCase):
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.client = SxjobReadonlyClient(self.base, TEST_KEY_SX, timeout=5)
+        # R3 豁免调整（TP-API-001-R3 §5，见 docs/测试豁免记录_TP-API-001-R3.md）：
+        # 客户端新增 429/5xx/超时退避重试（生产默认 max_retries=3）；本基类
+        # 客户端显式 max_retries=0，保留既有"单次故障→错误分类"断言语义。
+        # 重试/退避行为专项测试见 tests/test_tp001r3.py。
+        self.client = SxjobReadonlyClient(self.base, TEST_KEY_SX, timeout=5, max_retries=0)
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.tmp.name) / "tp_sx.db")
         self.repo = TaskRepository(self.db)
@@ -290,7 +294,7 @@ class SxjobClientTests(SxjobStubBase):
 
     def test_timeout_network(self):
         self.state.arm("500", times=1, hang=1.5)
-        client = SxjobReadonlyClient(self.base, TEST_KEY_SX, timeout=0.3)
+        client = SxjobReadonlyClient(self.base, TEST_KEY_SX, timeout=0.3, max_retries=0)  # R3 豁免：单次超时分类
         with self.assertRaises(SyncError) as ctx:
             client.job_list()
         self.assertEqual(ctx.exception.kind, SyncErrorKind.NETWORK)
@@ -621,33 +625,58 @@ class HnwbChainTests(RealApiStubBase):
         self.assertEqual(rec["detail_error"]["kind"], "auth")
 
     def test_map_real_status_table(self):
-        for num in (1, 2, 4, 5, 6, 7):
-            mapped, reason = map_real_status(num)
-            self.assertEqual(mapped, "paused")
-            self.assertIn("语义待验证", reason)
-        mapped, reason = map_real_status(3)
-        self.assertEqual(mapped, "sending")
-        self.assertIn("推送中", reason)
-        self.assertIn("不得当作等待任务再次发送", reason)
-        self.assertEqual(map_real_status("3"), map_real_status(3))
+        # R3 豁免调整（TP-API-001-R3 §4，见 docs/测试豁免记录_TP-API-001-R3.md）：
+        # 用户 OpenAPI 权威语义已确认——1创建中 2等待中 3推送中 4已完成
+        # 5已取消 6已超时 7重推中；原"1/2/4~7 全部 paused＋语义待验证"断言废止。
+        expected = {1: "paused", 2: "pending", 3: "sending", 4: "completed",
+                    5: "cancelled", 6: "stopped", 7: "sending"}
+        for num, mapped in expected.items():
+            got, reason = map_real_status(num)
+            self.assertEqual(got, mapped)
+            self.assertEqual(map_real_status(str(num)), (got, reason))
+        self.assertIn("创建中", map_real_status(1)[1])
+        self.assertIn("状态待核验", map_real_status(1)[1])
+        self.assertEqual(map_real_status(2)[1], "")   # 等待中=可调度语义，无暂停原因
+        self.assertIn("推送中", map_real_status(3)[1])
+        self.assertIn("重推中", map_real_status(7)[1])
+        for num in (3, 7):
+            self.assertIn("不得当作等待任务再次发送", map_real_status(num)[1])
+        for num in (4, 5, 6):   # 终态语义已确认，无需暂停原因
+            self.assertEqual(map_real_status(num)[1], "")
         mapped, reason = map_real_status(99)
         self.assertEqual(mapped, "paused")
         self.assertIn("未知平台数字状态 99", reason)
+        self.assertIn("状态待核验", reason)
         mapped, reason = map_real_status("")
+        self.assertEqual(mapped, "paused")
+        self.assertIn("平台任务状态为空", reason)
+        mapped, reason = map_real_status(None)
         self.assertEqual(mapped, "paused")
         self.assertIn("平台任务状态为空", reason)
         self.assertEqual(map_real_status("completed"), ("completed", ""))
 
     def test_numeric_status_1_2_4_7_engine_paused(self):
+        # R3 豁免调整（TP-API-001-R3 §4，见 docs/测试豁免记录_TP-API-001-R3.md）：
+        # 本例多群未映射 → force_paused 仍生效：1创建中→paused（状态待核验）、
+        # 2等待中→pending 被多群未映射强制 paused、4/5/6 终态不被覆盖、
+        # 7重推中→sending 本地 paused。原"全部 paused＋语义待验证"断言废止。
         nums = [1, 2, 4, 5, 6, 7]
         ids = [f"R2-ST-{n}" for n in nums]
         self.state.tasks = [make_task_record(i, status=n) for i, n in zip(ids, nums)]
         self.seed_task_details(ids)
         self.make_sync().sync_now()
-        for i in ids:
+        expected = {1: ("paused", "paused"), 2: ("paused", "pending"),
+                    4: ("completed", "completed"), 5: ("cancelled", "cancelled"),
+                    6: ("stopped", "stopped"), 7: ("paused", "sending")}
+        for i, n in zip(ids, nums):
             row = self.repo.find_external(i)
-            self.assertEqual(row["status"], "paused")
-            self.assertIn("语义待验证", row.get("sync_error") or "")
+            local, external = expected[n]
+            self.assertEqual(row["status"], local)
+            self.assertEqual(row["external_status"], external)
+        self.assertIn("状态待核验",
+                      self.repo.find_external("R2-ST-1").get("sync_error") or "")
+        self.assertIn("多群任务",
+                      self.repo.find_external("R2-ST-2").get("sync_error") or "")
 
     def test_status_3_engine_paused_not_resend(self):
         self.state.tasks = [make_task_record("R2-ST-3", status=3)]
@@ -969,7 +998,10 @@ class DualPlatformTests(SxjobStubBase):
 
     def test_worker_sxjob_failure_not_affect_hnwb(self):
         self._seed_hnwb("R2-WK")
-        self.state.arm("500")
+        # R3 豁免调整（§5）：故障注入改为持续（times=999），确保 sxjob 客户端
+        # 退避重试耗尽后仍失败——隔离测试意图是"平台故障不拖垮另一平台"，
+        # 单次故障会被新增重试机制恢复，不再符合测试意图。
+        self.state.arm("500", times=999)
         main = self._hnwb_sync()
         sx = self.make_sync()
         worker = SyncWorker(main, extra_services={PLATFORM_SXJOB: sx})

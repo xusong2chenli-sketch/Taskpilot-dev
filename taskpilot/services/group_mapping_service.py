@@ -32,11 +32,16 @@ RESOLVE_UNMAPPED = "unmapped"
 
 
 def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    # R3 §3：业务时间戳固定 Asia/Shanghai，不依赖系统时区
+    from ..time_utils import business_now_str
+    return business_now_str()
 
 
 def _normalize_group(raw: dict) -> dict:
-    """外部群原始记录 → 展示用标准字段（OpenAPI 给定字段名；未命中留空）。"""
+    """外部群原始记录 → 展示用标准字段（OpenAPI 给定字段名；未命中留空）。
+
+    R3 §2：群主 owner/owner_name 属个人敏感字段，**不再落缓存**——
+    仅保留映射与展示业务必需的 id/chat_id/name/total/labels（白名单）。"""
     labels = raw.get("labelList")
     label_texts = []
     if isinstance(labels, list):
@@ -48,8 +53,6 @@ def _normalize_group(raw: dict) -> dict:
     return {"id": str(raw.get("id", "") or ""),
             "chat_id": str(raw.get("chat_id", "") or ""),
             "name": str(raw.get("name", "") or ""),
-            "owner": str(raw.get("owner", "") or ""),
-            "owner_name": str(raw.get("owner_name", "") or ""),
             "total": raw.get("total"),
             "labels": [t for t in label_texts if t]}
 
@@ -81,6 +84,13 @@ class GroupMappingService:
                 logger.warning("外部群映射配置 JSON 损坏，回退默认（不输出原文）")
         if not isinstance(data["groups"], list):
             data["groups"] = []
+        # R3 §2：历史缓存兼容清洗——R2 及以前缓存可能含 owner/owner_name
+        # 个人字段，读出时按白名单剔除（下次 _save 落盘即为清洗后数据）
+        from ..security_utils import sanitize_payload
+        data["groups"] = [
+            sanitize_payload(g, keep_keys=("id", "chat_id", "name", "total", "labels"))
+            if isinstance(g, dict) else g
+            for g in data["groups"]]
         if not isinstance(data["labels"], list):
             data["labels"] = []
         if not isinstance(data["mappings"], dict):

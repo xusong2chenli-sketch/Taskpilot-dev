@@ -242,8 +242,8 @@ class ApiConfigService:
         wxid为空/格式错误/失败）。旧四键 inserted/skipped/failed/simulated 保留，
         兼容 0.1.6 摘要与既有测试；detailed 摘要缺键时按 0 兜底。"""
         config = self.get_config()
-        from datetime import datetime
-        config["last_sync_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        from ..time_utils import business_now_str
+        config["last_sync_at"] = business_now_str()  # R3 §3：固定业务时区
         config["last_sync_result"] = {
             "fetched": summary.get("fetched", 0),
             "inserted": summary.get("inserted", 0),
@@ -260,7 +260,9 @@ class ApiConfigService:
             "skipped_detail_error": summary.get("skipped_detail_error", 0),
             "skipped_unsupported_type": summary.get("skipped_unsupported_type", 0),
         }
-        config["last_sync_error"] = str(error) if error else None
+        # R3 §2：错误文本可能回显服务端报文/键值，落库前统一脱敏
+        from ..security_utils import sanitize_text
+        config["last_sync_error"] = sanitize_text(error) if error else None
         self._save(config)
 
     def test_connection(self) -> dict:

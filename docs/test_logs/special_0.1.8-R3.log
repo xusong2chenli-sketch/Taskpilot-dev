@@ -1,0 +1,116 @@
+test_business_keys_not_stripped (tests.test_tp001r3.SanitizePayloadTests.test_business_keys_not_stripped)
+wxid/to_wxids/chat_id/title/name 等业务必需键不被误剔（单节点/群映射依赖）。 ... ok
+test_case_camel_underscore_aliases (tests.test_tp001r3.SanitizePayloadTests.test_case_camel_underscore_aliases)
+大小写/驼峰/下划线/连字符归一化匹配。 ... ok
+test_empty_and_null_values (tests.test_tp001r3.SanitizePayloadTests.test_empty_and_null_values) ... ok
+test_input_not_mutated (tests.test_tp001r3.SanitizePayloadTests.test_input_not_mutated) ... ok
+test_malicious_overdeep_nested (tests.test_tp001r3.SanitizePayloadTests.test_malicious_overdeep_nested) ... ok
+test_malicious_overlong_string (tests.test_tp001r3.SanitizePayloadTests.test_malicious_overlong_string) ... ok
+test_multi_layer_mixed_nested (tests.test_tp001r3.SanitizePayloadTests.test_multi_layer_mixed_nested)
+dict/list/嵌套数组混合任意深度全覆盖。 ... ok
+test_personal_and_credential_coverage (tests.test_tp001r3.SanitizePayloadTests.test_personal_and_credential_coverage)
+任务书列举的个人字段类别全覆盖（合成值）。 ... ok
+test_redact_credentials_compat (tests.test_tp001r3.SanitizePayloadTests.test_redact_credentials_compat)
+R2 redact_sensitive 语义兼容：仅凭据递归、tuple→list、个人字段保留。 ... ok
+test_whitelist_minimization (tests.test_tp001r3.SanitizePayloadTests.test_whitelist_minimization)
+白名单模式：未知键任意深度全丢弃；白名单业务键优先于个人启发式；凭据绝对剔除。 ... ok
+test_bare_personal_values (tests.test_tp001r3.SanitizeTextTests.test_bare_personal_values) ... ok
+test_json_whole_text (tests.test_tp001r3.SanitizeTextTests.test_json_whole_text) ... ok
+test_kv_pairs_colon_and_equal (tests.test_tp001r3.SanitizeTextTests.test_kv_pairs_colon_and_equal) ... ok
+test_overlong_text_truncated (tests.test_tp001r3.SanitizeTextTests.test_overlong_text_truncated) ... ok
+test_safe_error_text (tests.test_tp001r3.SanitizeTextTests.test_safe_error_text) ... ok
+test_full_table_1_to_7 (tests.test_tp001r3.StatusMappingR3Tests.test_full_table_1_to_7) ... ok
+test_initial_local_status_sending_not_schedulable (tests.test_tp001r3.StatusMappingR3Tests.test_initial_local_status_sending_not_schedulable) ... ok
+test_sending_reasons_safety (tests.test_tp001r3.StatusMappingR3Tests.test_sending_reasons_safety) ... ok
+test_string_status_passthrough (tests.test_tp001r3.StatusMappingR3Tests.test_string_status_passthrough) ... ok
+test_unknown_null_empty_fail_closed (tests.test_tp001r3.StatusMappingR3Tests.test_unknown_null_empty_fail_closed) ... ok
+test_cancelled_not_revived (tests.test_tp001r3.StatusRegressionGuardTests.test_cancelled_not_revived) ... ok
+test_completed_not_revived_by_pending (tests.test_tp001r3.StatusRegressionGuardTests.test_completed_not_revived_by_pending) ... ok
+test_paused_to_pending_allowed (tests.test_tp001r3.StatusRegressionGuardTests.test_paused_to_pending_allowed) ... ok
+test_sending_not_interrupted (tests.test_tp001r3.StatusRegressionGuardTests.test_sending_not_interrupted) ... ok
+test_stopped_to_completed_allowed (tests.test_tp001r3.StatusRegressionGuardTests.test_stopped_to_completed_allowed) ... ok
+test_duplicate_ids_deduped (tests.test_tp001r3.SxjobPaginationGuardTests.test_duplicate_ids_deduped) ... sxjob 分页拉取发现 2 条重复 ID，已去重跳过（不重复入库）
+ok
+test_empty_list_terminates (tests.test_tp001r3.SxjobPaginationGuardTests.test_empty_list_terminates) ... ok
+test_max_records_protection (tests.test_tp001r3.SxjobPaginationGuardTests.test_max_records_protection) ... ok
+test_mid_page_failure_partial_diagnostic (tests.test_tp001r3.SxjobPaginationGuardTests.test_mid_page_failure_partial_diagnostic) ... C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 500: 'Internal Server Error'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+sxjob 请求失败（第 1 次尝试）：HTTP 500：服务内部错误（桩）；0.25 秒后重试
+sxjob 请求失败（第 2 次尝试）：HTTP 500：服务内部错误（桩）；0.28 秒后重试
+ok
+test_normal_multi_page (tests.test_tp001r3.SxjobPaginationGuardTests.test_normal_multi_page) ... ok
+test_offset_echo_mismatch_fails (tests.test_tp001r3.SxjobPaginationGuardTests.test_offset_echo_mismatch_fails) ... ok
+test_repeat_full_page_sequence_detected (tests.test_tp001r3.SxjobPaginationGuardTests.test_repeat_full_page_sequence_detected) ... ok
+test_repeat_page_detected (tests.test_tp001r3.SxjobPaginationGuardTests.test_repeat_page_detected) ... ok
+test_request_interval_configurable (tests.test_tp001r3.SxjobPaginationGuardTests.test_request_interval_configurable) ... ok
+test_total_change_continues (tests.test_tp001r3.SxjobPaginationGuardTests.test_total_change_continues) ... sxjob 分页期间 total 变化：5 → 105（以最新值为准，继续拉取）
+ok
+test_two_platform_rate_limit_isolated (tests.test_tp001r3.SxjobPaginationGuardTests.test_two_platform_rate_limit_isolated)
+sxjob 限流重试状态不影响 hnwb 客户端（实例私有，无共享全局）。 ... C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 429: 'Too Many Requests'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+sxjob 请求失败（第 1 次尝试）：HTTP 429：平台限流，请稍后重试（请求过于频繁（桩））；0.06 秒后重试
+ok
+test_429_retry_after_over_cap_gives_up (tests.test_tp001r3.SxjobThrottleTests.test_429_retry_after_over_cap_gives_up) ... ok
+test_429_retry_after_respected (tests.test_tp001r3.SxjobThrottleTests.test_429_retry_after_respected) ... sxjob 请求失败（第 1 次尝试）：HTTP 429：平台限流，请稍后重试（请求过于频繁（桩））；1.11 秒后重试
+ok
+test_429_retry_then_success (tests.test_tp001r3.SxjobThrottleTests.test_429_retry_then_success) ... sxjob 请求失败（第 1 次尝试）：HTTP 429：平台限流，请稍后重试（请求过于频繁（桩））；0.26 秒后重试
+sxjob 请求失败（第 2 次尝试）：HTTP 429：平台限流，请稍后重试（请求过于频繁（桩））；0.19 秒后重试
+ok
+test_5xx_backoff_retry_then_success (tests.test_tp001r3.SxjobThrottleTests.test_5xx_backoff_retry_then_success) ... sxjob 请求失败（第 1 次尝试）：HTTP 500：服务内部错误（桩）；0.23 秒后重试
+sxjob 请求失败（第 2 次尝试）：HTTP 500：服务内部错误（桩）；0.03 秒后重试
+ok
+test_auth_not_retried (tests.test_tp001r3.SxjobThrottleTests.test_auth_not_retried) ... ok
+test_format_not_retried (tests.test_tp001r3.SxjobThrottleTests.test_format_not_retried) ... ok
+test_no_key_leak_in_retry_errors (tests.test_tp001r3.SxjobThrottleTests.test_no_key_leak_in_retry_errors) ... sxjob 请求失败（第 1 次尝试）：HTTP 500：服务内部错误（桩）；0.18 秒后重试
+ok
+test_retries_exhausted_raises_with_count (tests.test_tp001r3.SxjobThrottleTests.test_retries_exhausted_raises_with_count) ... sxjob 请求失败（第 1 次尝试）：HTTP 500：服务内部错误（桩）；0.13 秒后重试
+sxjob 请求失败（第 2 次尝试）：HTTP 500：服务内部错误（桩）；0.20 秒后重试
+ok
+test_timeout_retry_then_success (tests.test_tp001r3.SxjobThrottleTests.test_timeout_retry_then_success) ... sxjob 请求失败（第 1 次尝试）：网络超时（0.3 秒）；0.11 秒后重试
+ok
+test_business_now_shape (tests.test_tp001r3.TimezoneTests.test_business_now_shape) ... ok
+test_empty_and_invalid_passthrough (tests.test_tp001r3.TimezoneTests.test_empty_and_invalid_passthrough) ... ok
+test_iso_offset_conversion (tests.test_tp001r3.TimezoneTests.test_iso_offset_conversion) ... ok
+test_naive_interpreted_as_business_tz (tests.test_tp001r3.TimezoneTests.test_naive_interpreted_as_business_tz) ... ok
+test_system_timezone_independence_inprocess (tests.test_tp001r3.TimezoneTests.test_system_timezone_independence_inprocess)
+模拟系统时区环境变量/本地时间函数变化：转换结果必须完全一致。 ... ok
+test_system_timezone_independence_subprocess (tests.test_tp001r3.TimezoneTests.test_system_timezone_independence_subprocess)
+子进程分别设 TZ=UTC/Shanghai/LA 运行同一转换：输出完全一致。 ... ----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 56312)
+Traceback (most recent call last):
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\http\server.py", line 496, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\http\server.py", line 484, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "D:\TaskPilot\worktrees\R3\tests\test_tp001r3.py", line 414, in do_GET
+    return self._legacy_fault(kind)
+           ~~~~~~~~~~~~~~~~~~^^^^^^
+  File "D:\TaskPilot\worktrees\R3\tests\test_tp001r3.py", line 460, in _legacy_fault
+    return self._send(500, {"code": 500, "message": "服务内部错误（桩）"})
+           ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\TaskPilot\worktrees\R3\tests\test_real_api_tp001r2.py", line 121, in _send
+    self.wfile.write(data)
+    ~~~~~~~~~~~~~~~~^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionAbortedError: [WinError 10053] 你的主机中的软件中止了一个已建立的连接。
+----------------------------------------
+ok
+test_to_business_iso (tests.test_tp001r3.TimezoneTests.test_to_business_iso) ... ok
+
+----------------------------------------------------------------------
+Ran 52 tests in 16.173s
+
+OK

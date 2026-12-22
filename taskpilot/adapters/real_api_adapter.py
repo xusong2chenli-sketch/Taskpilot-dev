@@ -30,8 +30,10 @@ import urllib.request
 from typing import Optional
 
 from ..models import ExternalTask
+from ..security_utils import sanitize_payload, sanitize_text
 from ..services.sync_service import (
     TaskSourceAdapter, SyncError, SyncErrorKind, redact_sensitive)
+from ..time_utils import to_business_naive
 
 logger = logging.getLogger(__name__)
 
@@ -46,42 +48,62 @@ BUSINESS_AUTH_CODES = {90002}
 RATE_LIMIT_STATUS = 429
 
 
-# TP-API-001-R2 §五：平台数字状态 → TaskPilot 外部标准状态**明确映射表**。
-# 语义依据：任务书唯一明示 status=3=推送中；其余数字 1~7 的平台语义未经
-# OpenAPI/真实响应核实，**一律安全暂停（paused）并记录原因**，不猜测语义、
-# 绝不映射为可执行态。真实核实后只改本表（集中管理，文档同步更新）。
+# TP-API-001-R3 §4：平台数字状态 → TaskPilot 外部标准状态**明确映射表**。
+# 语义依据：用户提供的 OpenAPI 权威枚举——1 创建中 / 2 等待中 / 3 推送中 /
+# 4 已完成 / 5 已取消 / 6 已超时 / 7 重推中（R2 曾因语义未核实全部保守 paused，
+# R3 按确认语义逐项修订；映射依据与安全策略见
+# docs/状态映射核对说明_TP-API-001-R3.md）。
+# 安全边界（不因语义确认而放宽）：
+# - 2 等待中 → pending 仅表示"平台等待发送"语义，实际可执行仍须通过
+#   wxid 精确匹配、单群人工映射、消息生成、时间校验与发送守卫；真实发送禁用。
+# - 3/7 推送中/重推中 → sending（外部在途态，不在 EXTERNAL_TO_LOCAL 标准
+#   映射内 → 本地 paused 不可调度），绝不当作等待任务再次发送。
+# - 4/5/6 终态 → completed/cancelled/stopped，不入可发送队列；
+#   repository.apply_external_status 的 allowed_from 保护禁止终态复活。
+# - 1 创建中 → paused（平台未就绪，状态待核验）；非永久冻结：重复同步路径
+#   随平台状态推进经 apply_external_status 条件更新。
+# - 未知数字/空值 → paused＋"状态待核验"（fail closed，不猜测语义）。
 # 字符串状态原样透传，由 ExternalStatusService 统一映射（未知→paused）。
 REAL_STATUS_MAP = {
-    1: "paused",     # 语义待验证 → 安全暂停
-    2: "paused",     # 语义待验证 → 安全暂停
-    3: "sending",    # 推送中（任务书明示）：绝不当等待任务再次发送；
-                     # sending 不在标准映射内 → 本地 paused（不可调度）
-    4: "paused",     # 语义待验证 → 安全暂停
-    5: "paused",     # 语义待验证 → 安全暂停
-    6: "paused",     # 语义待验证 → 安全暂停
-    7: "paused",     # 语义待验证 → 安全暂停
+    1: "paused",      # 创建中：平台尚未就绪，状态待核验，暂不调度
+    2: "pending",     # 等待中：平台等待发送语义（仍受全部发送守卫约束）
+    3: "sending",     # 推送中：平台在途，本地 paused 不可调度，不得再发
+    4: "completed",   # 已完成：终态，不入可发送队列
+    5: "cancelled",   # 已取消：终态，不入可发送队列
+    6: "stopped",     # 已超时：终态语义，不可调度
+    7: "sending",     # 重推中：平台在途重推，同 3 策略，不得本地再发
 }
 
 
 def map_real_status(raw_status):
-    """平台状态 → (标准外部状态字符串, 安全暂停原因或空)。
+    """平台状态 → (标准外部状态字符串, 安全说明原因或空)。
 
-    数字（含数字字符串）查 REAL_STATUS_MAP；未知数字/未知字符串 → paused
-    ＋明确原因（任务书 §五.5：未知状态安全暂停并记录原因）。"""
+    数字（含数字字符串）查 REAL_STATUS_MAP（R3 §4 权威语义）；
+    未知数字/空值 → paused＋"状态待核验"（fail closed）；
+    字符串状态透传（标准五态/未知由 ExternalStatusService 处理）。"""
     text = str(raw_status if raw_status is not None else "").strip()
     if not text:
-        return "paused", "平台任务状态为空：按安全策略暂停，等待核实"
+        return "paused", "平台任务状态为空：状态待核验，按安全策略暂停，等待核实"
     try:
         num = int(text)
     except (TypeError, ValueError):
         return text.lower(), ""  # 字符串状态透传（标准五态/未知由状态服务处理）
     if num in REAL_STATUS_MAP:
         mapped = REAL_STATUS_MAP[num]
-        if num == 3:
-            return mapped, ("平台状态 3（推送中）：平台正在推送，不得当作等待任务再次发送；"
+        if num == 1:
+            return mapped, ("平台状态 1（创建中）：任务尚未就绪，状态待核验，暂不调度；"
+                            "平台状态推进后重复同步将自动更新（非永久冻结）")
+        if num == 2:
+            # 等待中=平台等待发送语义；不附加暂停原因（可调度语义），
+            # 但执行仍受 wxid/群映射/消息/时间/发送守卫全部约束。
+            return mapped, ""
+        if num in (3, 7):
+            label = "推送中" if num == 3 else "重推中"
+            return mapped, (f"平台状态 {num}（{label}）：平台正在推送，不得当作等待任务再次发送；"
                             "本地安全暂停，等待平台推送结果核实")
-        return mapped, f"平台状态 {num} 语义待验证：按安全策略暂停，不执行，等待 OpenAPI/真实响应核实"
-    return "paused", f"未知平台数字状态 {num}：按安全策略暂停，不执行，等待澄清"
+        # 4/5/6 终态：语义已确认，无需暂停原因（终态天然不可调度）
+        return mapped, ""
+    return "paused", f"未知平台数字状态 {num}：状态待核验，按安全策略暂停，不执行，等待澄清"
 
 
 def parse_to_wxids(value) -> list:
@@ -104,18 +126,10 @@ def parse_to_wxids(value) -> list:
 
 
 def _to_local_naive(value) -> str:
-    """带时区 ISO8601 → 本地 naive；无时区/非法原样返回（引擎记格式错误）。"""
-    from datetime import datetime
-    text = str(value or "").strip()
-    if not text:
-        return text
-    try:
-        dt = datetime.fromisoformat(text)
-    except ValueError:
-        return text
-    if dt.tzinfo is None:
-        return text
-    return dt.astimezone().strftime("%Y-%m-%dT%H:%M:%S")
+    """ISO8601（含 Z/offset）→ Asia/Shanghai naive（R3 §3：固定业务时区，
+    不依赖系统时区；委托 time_utils.to_business_naive）；
+    无时区按平台文档口径＝北京时间解释；非法原样返回（引擎记格式错误）。"""
+    return to_business_naive(value)
 
 
 class HnwbReadonlyClient:
@@ -148,8 +162,9 @@ class HnwbReadonlyClient:
                 payload = json.loads(e.read().decode("utf-8", errors="replace"))
                 if isinstance(payload, dict):
                     err = payload.get("error")
-                    detail = str(payload.get("message")
-                                 or (err.get("message", "") if isinstance(err, dict) else ""))
+                    # R3 §2：HTTP 错误响应体可能回显敏感内容，统一文本脱敏
+                    detail = sanitize_text(payload.get("message")
+                                           or (err.get("message", "") if isinstance(err, dict) else ""))
             except Exception:
                 pass
             if e.code in (401, 403):
@@ -166,9 +181,9 @@ class HnwbReadonlyClient:
             reason = getattr(e, "reason", e)
             if isinstance(reason, (socket.timeout, TimeoutError)):
                 raise SyncError(SyncErrorKind.NETWORK, f"网络超时（{self.timeout} 秒）") from None
-            raise SyncError(SyncErrorKind.NETWORK, f"网络错误：{reason}") from None
+            raise SyncError(SyncErrorKind.NETWORK, f"网络错误：{sanitize_text(reason)}") from None
         except OSError as e:
-            raise SyncError(SyncErrorKind.NETWORK, f"网络错误：{e}") from None
+            raise SyncError(SyncErrorKind.NETWORK, f"网络错误：{sanitize_text(e)}") from None
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -179,11 +194,11 @@ class HnwbReadonlyClient:
         code = payload.get("code")
         if isinstance(code, int) and code != 0 and code in BUSINESS_AUTH_CODES:
             raise SyncError(SyncErrorKind.AUTH,
-                            f"平台鉴权失败（code={code}）：{payload.get('message') or '请核对 API Key'}")
+                            f"平台鉴权失败（code={code}）：{sanitize_text(payload.get('message')) or '请核对 API Key'}")
         if isinstance(code, int) and code != 0 and code not in (200,):
-            # 未知业务码：保守按服务端错误，保留原始 message（不含 Key）
+            # 未知业务码：保守按服务端错误，message 统一文本脱敏（R3 §2）
             raise SyncError(SyncErrorKind.SERVER,
-                            f"平台业务错误（code={code}）：{payload.get('message') or '无详情'}")
+                            f"平台业务错误（code={code}）：{sanitize_text(payload.get('message')) or '无详情'}")
         return payload
 
     # ---- 只读接口（路径以任务书/OpenAPI 为准） ----
@@ -270,7 +285,8 @@ class RealApiAdapter(TaskSourceAdapter):
     def __init__(self, base_url: str = DEFAULT_BASE_URL, api_key: str = "",
                  timeout: float = 10.0, page_limit: int = DEFAULT_PAGE_LIMIT,
                  client: Optional[HnwbReadonlyClient] = None,
-                 group_mapping=None, repo=None, detail_interval: float = 0.2):
+                 group_mapping=None, repo=None, detail_interval: float = 0.2,
+                 list_interval: float = 0.2):
         self.base_url = str(base_url or DEFAULT_BASE_URL).rstrip("/")
         self._api_key = str(api_key or "")
         self.page_limit = max(1, min(100, int(page_limit)))
@@ -284,6 +300,9 @@ class RealApiAdapter(TaskSourceAdapter):
         self._repo = repo
         # R2 §二.9：限制并发——详情/职位请求**串行**＋请求间隔限流（默认 0.2s，可配）
         self.detail_interval = max(0.0, float(detail_interval))
+        # R3 §5：列表分页页间节流（可配置，安全默认 0.2s；测试可置 0）。
+        # 重试策略本轮仅 sxjob（任务书 §5 范围），hnwb 保持 R2 错误分类行为。
+        self.list_interval = max(0.0, float(list_interval))
         self._job_service = None
 
     def _get_job_service(self):
@@ -317,6 +336,8 @@ class RealApiAdapter(TaskSourceAdapter):
             if len(items) < self.page_limit:
                 break
             offset += self.page_limit
+            if self.list_interval > 0:
+                time.sleep(self.list_interval)   # R3 §5 列表页间节流
         records: list[dict] = []
         for raw in raw_items:
             if not isinstance(raw, dict):
@@ -336,7 +357,7 @@ class RealApiAdapter(TaskSourceAdapter):
             try:
                 payload = self.client.task_detail(ext_id)
             except SyncError as e:
-                record["detail_error"] = {"kind": e.kind.value, "reason": str(e)}
+                record["detail_error"] = {"kind": e.kind.value, "reason": sanitize_text(e)}
                 logger.warning("任务 %s 详情获取失败（%s）：%s（不伪造消息，整批继续）",
                                ext_id, e.kind.value, e)
                 records.append(record)
@@ -353,12 +374,28 @@ class RealApiAdapter(TaskSourceAdapter):
         logger.info("真实平台只读拉取完成：%s 条（列表+详情组合，全量，增量规则待验证）", len(records))
         return records
 
+    @staticmethod
+    def _sanitize_messages(messages):
+        """messages 字段脱敏（R3 §2）：JSON 字符串先解析→递归脱敏→再序列化；
+        解析失败按自由文本 sanitize_text（打码凭据/个人值）；结构体直接递归。"""
+        if isinstance(messages, str):
+            try:
+                parsed = json.loads(messages)
+            except (ValueError, TypeError):
+                return sanitize_text(messages)
+            if isinstance(parsed, (dict, list)):
+                return json.dumps(sanitize_payload(parsed), ensure_ascii=False, default=str)
+            return messages
+        return sanitize_payload(messages)
+
     def _combine_detail(self, record: dict, raw: dict, detail: dict) -> None:
         """列表记录＋详情响应组合（R2 P0-1/P0-3）：messages 解析职位 ID →
         职位获取 → 链接 → 消息生成；失败明确记录，不伪造消息。"""
         from ..services.job_info_service import parse_job_ids_from_detail
-        record["detail_raw"] = redact_sensitive(detail)  # 详情原始（递归脱敏）供追溯
-        record["messages_raw"] = redact_sensitive(detail.get("messages"))
+        # R3 §2：详情快照统一 sanitize_payload（凭据＋个人敏感全递归剔除，
+        # 超长截断/超深占位）；messages 为 JSON 字符串时解析后递归脱敏
+        record["detail_raw"] = sanitize_payload(detail)
+        record["messages_raw"] = self._sanitize_messages(detail.get("messages"))
         # 详情字段补充：列表缺失时用详情同名字段（不猜测替代键）
         if not record.get("title") and detail.get("title"):
             record["title"] = str(detail["title"])
@@ -366,7 +403,7 @@ class RealApiAdapter(TaskSourceAdapter):
         # 详情回填会把不可执行任务变成可执行，保守不回填）。
         for key in ("remark", "statistics", "job_ids", "extra_job_ids"):
             if key in detail:
-                record[key] = redact_sensitive(detail[key])
+                record[key] = sanitize_payload(detail[key])
         if not record.get("scheduled_at"):
             record["scheduled_at"] = _to_local_naive(detail.get("push_start_at"))
         # 职位链路：messages → 职位 ID → /job/info → 链接 → 消息（P0-3）
@@ -396,8 +433,8 @@ class RealApiAdapter(TaskSourceAdapter):
 
         - **消息绝不取自列表**（OpenAPI 列表无 message 字段；消息来自详情
           messages/职位链路，在 _combine_detail 填充）；
-        - scheduled_at 使用 push_start_at（带时区→本地 naive；时区规则：
-          平台时间按 ISO8601 带时区解析后转本机本地时间存储）；
+        - scheduled_at 使用 push_start_at（R3 §3：按 ISO8601 解析后统一转
+          Asia/Shanghai 业务时区 naive 存储，不依赖系统时区）；
         - delayed_time 含义未经核实：**仅原样记录，不纳入调度计算**（§五.2）；
         - 数字状态查 REAL_STATUS_MAP（status=3 推送中不可再发送；未知安全暂停）；
         - type=2 客户任务明确 unsupported（第一版只处理群任务 type=1）；
@@ -422,7 +459,10 @@ class RealApiAdapter(TaskSourceAdapter):
         record = ext.to_record()
         if ext.wxid is None:
             record["wxid"] = None
-        record["raw"] = raw  # 原始字段保留（引擎 _redacted_raw 递归脱敏后存快照）
+        # R3 §2：入库前统一递归脱敏（凭据＋个人敏感；wxid/to_wxids/title 等
+        # 业务必需键不在剔除集合，单节点匹配与群映射不受影响）；
+        # 引擎 _redacted_raw 仍有 sanitize_payload 兜底（双层防护）。
+        record["raw"] = sanitize_payload(raw)
         # ---- R2 §五字段清单透传（追溯/展示用，不参与调度猜测） ----
         record["task_type"] = task_type
         record["source_platform"] = raw.get("source")

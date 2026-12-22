@@ -237,8 +237,10 @@ class RealApiStubBase(unittest.TestCase):
 
     def make_adapter(self, page_limit=20):
         # R2：注入 repo（群映射/职位快照）；detail_interval=0 测试免请求间隔等待
+        # R3：list_interval=0 同理（列表页间节流专项见 tests/test_tp001r3.py；
+        # 夹具调整豁免见 docs/测试豁免记录_TP-API-001-R3.md）
         return RealApiAdapter(self.base, TEST_KEY, timeout=5, page_limit=page_limit,
-                              repo=self.repo, detail_interval=0)
+                              repo=self.repo, detail_interval=0, list_interval=0)
 
     def seed_task_details(self, ext_ids, job_ids=("2286",)):
         """R2：为列表任务注册详情与职位桩（消息经职位链路真实生成，不臆造）。"""

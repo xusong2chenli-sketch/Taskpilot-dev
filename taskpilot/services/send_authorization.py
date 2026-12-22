@@ -54,7 +54,10 @@ FENCE_KEY_PREFIX = "fence:"
 REASON_NODE_CHANGE = "节点修改进行中"
 
 def _now_str() -> str:
-    return datetime.now().strftime(_TIME_FORMAT)
+    # R3 §3：租约/心跳时间戳固定 Asia/Shanghai（naive 形态、上海语义），
+    # 与调度器/核验服务的比较口径一致，跨系统时区结果不变
+    from ..time_utils import business_now_str
+    return business_now_str()
 
 class SendAuthorizationService:
     """发送授权/租约的唯一入口。调度器与节点服务共用，禁止绕过本服务直写租约。"""
@@ -266,7 +269,8 @@ class SendAuthorizationService:
         单事务逐任务：条件 UPDATE tasks（仅 sending）→执行记录 needs_review→
         租约释放（aborted）+隔离令牌轮换（旧执行者 fencing）→恢复日志。
         返回转换数量。绝不自动重新入队。"""
-        now_dt = now_dt or datetime.now()
+        from ..time_utils import business_now
+        now_dt = now_dt or business_now().replace(tzinfo=None)  # R3 §3：上海墙钟 naive
         timeout = timeout_seconds if timeout_seconds is not None else 300
         converted = 0
         with self.db.transaction() as c:

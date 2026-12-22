@@ -18,6 +18,7 @@ import logging
 from typing import Optional
 
 from ..adapters.real_api_adapter import HnwbReadonlyClient, extract_list_payload
+from ..security_utils import redact_credentials
 from .job_models import JobInfo, JobMessageBuilder, JobMessageError
 from .job_detail_url import JobDetailUrlBuilder
 from .sync_service import SyncError, SyncErrorKind
@@ -120,8 +121,9 @@ def map_job_info(raw: dict, simulated: bool = False, source_detail: str = "") ->
         requirements=str(data.get("requirements", "") or data.get("requirement", "") or ""),
         simulated=simulated,
         source_detail=source_detail or ("模拟职位数据" if simulated else "GET /job/info"),
-        raw={k: v for k, v in data.items()
-             if str(k).lower() not in ("api_key", "apikey", "token", "secret", "password")},
+        # R3 §2：快照凭据脱敏升级为统一递归实现（任意深度 dict/list，
+        # 键名大小写/驼峰/下划线归一化；R2 仅剔顶层五个键）
+        raw=redact_credentials(data),
     )
 
 

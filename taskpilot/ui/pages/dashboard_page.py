@@ -397,7 +397,7 @@ class DashboardPage(QWidget):
 
     def _refresh_impl(self):
         wb = self.win.workbench
-        stats = wb.get_stats()
+        stats = wb.get_stats()  # TP-INT-001：保留 UI-003 服务链；R3 业务时区在 WorkbenchService 内统一（Asia/Shanghai）
         self.card_today.set_value(stats["today_total"])
         self.card_success.set_value(stats["today_success"], color=theme.SUCCESS)
         self.card_failed.set_value(stats["today_failed"], color=theme.DANGER)

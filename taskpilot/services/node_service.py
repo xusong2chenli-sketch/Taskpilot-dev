@@ -31,7 +31,9 @@ STATE_CONFIGURED = "configured"
 STATE_PENDING = "pending_confirm"
 
 def _now_str() -> str:
-    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    # R3 §3：业务时间戳固定 Asia/Shanghai，不依赖系统时区
+    from ..time_utils import business_now_str
+    return business_now_str()
 
 def _change_lock_exists(conn) -> bool:
     """节点修改锁是否存在（存在即修改进行中，发送授权/其他修改一律拒绝）。"""
