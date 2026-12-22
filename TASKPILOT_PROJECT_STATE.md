@@ -1,5 +1,5 @@
 # TaskPilot 项目状态
-- 当前版本：0.1.6 开发测试版（TP-016 外部平台任务同步基础模块与 API 任务群配置完成，**待审核，未认定正式通过，不得提前合并**）
+- 当前版本：0.1.6 开发测试版（TP-016 外部平台任务同步基础模块 + **TP-UI-001 正式版 UI 框架**完成，**待审核，未认定正式通过，不得提前合并**）
 - 基线：0.1.5.1 HEAD 9b0095487477fdea1b084e17da86203a38b9751e（feature/TP-015-send-safety，**尚未通过审核、未合并 develop**）；新分支 feature/TP-016-api-sync-foundation 基于该 HEAD 创建
 - 主题：外部平台任务同步基础模块与 API 任务群配置（增量开发，未推倒重写，未删既有功能，未改授权规则，发送安全机制零回退）
 - Python：3.11+（本轮测试实际执行环境 Python 3.14.6）
@@ -38,6 +38,16 @@
 8. **数据库 v6**：tasks 增 6 列+task_external_meta+sync_status_logs+idx_sync_status_task+补播两配置键（空库与升级库一致）；幂等、失败回滚、历史零丢失（MigrationV6Tests 5 项）。
 9. **测试**：新增 tests/test_api_sync.py 74 项（配置13/引擎11/节点8/自动5/任务群8/状态14/迁移5/展示3/GUI7）；旧 199 项全保留（1 处迁移版本断言适配并增强，书面豁免）。全量 **273 项 OK（54.958s）**。提交 da48871be9b6e4db0f34344e13677de27ab51fe3。
 
+## TP-UI-001 轮（0.1.6 增量，2026-12-22）
+1. **统一主窗口壳**：Sidebar（固定导航：工作台/任务中心/数据中心/系统管理）+ TopBar（版本/运行/节点/同步/企微"未接入"/托盘入口）+ QStackedWidget 十页；默认 1280×800；既有服务/信号/双 QThread runner/关闭超时保护/旧对话框全部保留。提交 3669f373409bc46499d2ac98e62781d7c2d9154b。
+2. **统一主题与组件**：styles/theme.py 唯一视觉来源；components（status_badge 唯一 STATUS_LABELS/status_card/feedback/sidebar/topbar）；十页统一空态/错误/反馈。
+3. **工作台首页真实数据**：五卡片=repo.dashboard_stats（SQLite 实时统计，禁止虚假固定数据）；运行状态区；最近任务双击详情。repository 追加 dashboard_stats/recent_tasks/search_send_logs 三只读方法。
+4. **业务页面**：任务管理（时间区间筛选+详情）、发送计划（只读）、群配置（外部/本机群名分开保存+updated_at）、同步页（Key 掩码/可见性切换/模拟标注/同步日志）、发送记录（筛选）、人工核验（存活守卫拒绝原样）、节点设置、授权（占位禁用+开发测试标注）、系统设置（ui_settings 持久化/日志查看/数据库状态；开机启动/检查更新禁用+说明）。
+5. **托盘与窗口行为**：QSystemTrayIcon（双击恢复/右键显示与退出）；close_action 默认 exit（ask/tray 可选），关闭仍走原安全收尾；托盘不可用回退最小化。
+6. **零数据库迁移**（沿用 v6）；app_settings 运行时键 ui_settings（默认值回退）。单节点规则与发送安全零回退；页面切换不重复建连接/起线程（专项断言）。
+7. **测试**：tests/test_ui_framework.py 30 项（提交 b20e22537acf0aa04688253a4aa321e87194c067）；全量 **303 项 OK（69.286s）**，旧 273 项零适配零豁免；windows 冒烟 SMOKE_OK + 11 张截图（docs/ui_screenshots_0.1.6/）。
+8. **界面基准**：docs/UI设计规范_TP-UI-001.md 为后续所有版本长期基准；未实现功能一律"未接入/模拟/开发测试状态"标注，不得包装成已实现。
+
 ## 已真实实现（0.1.2/0.1.3/0.1.4 建立，本轮全部保留）
 - 原子认领（条件 UPDATE+SQLite 写锁）+claimed_at 凭据；终态与日志同事务；finalize 凭据校验
 - 失败重试：retry_wait、线性退避 n×60s、max_retries 不含首次（总执行=1+n）、不可重试直接终态
@@ -63,7 +73,7 @@
 - 执行中任务主动中断/超时取消（现为认领超时检测+转核验）
 
 ## 尚未验证
-- GUI 人工桌面交互（offscreen 27 项+windows 原生冒烟通过；鼠标/真实模态框/渲染/DPI 未人工验收）
+- GUI 人工桌面交互（offscreen 57 项 GUI 测试+windows 原生冒烟通过；托盘图标真实点击/ask 弹窗鼠标操作/多显示器与高 DPI 组合未人工验收）
 - 真实企微发送与真实 API（能力不存在，无从验证）
 - 长时间运行稳定性（数小时级以上）
 
@@ -78,7 +88,8 @@
 - 关闭超时重试达上限后窗口保持并警告（保护性设计）；调度由 GUI 定时器触发，关闭即停；多实例防重限同一数据库文件
 
 ## 测试状态（真实执行）
-- 全量（TP-016 轮）：**273 项全部通过（0 失败/0 错误/0 跳过，54.958s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74；日志 docs/测试日志_0.1.6.md、报告 docs/测试报告_0.1.6.md（五类标注）
+- 全量（TP-UI-001 轮，最新）：**303 项全部通过（0 失败/0 错误/0 跳过，69.286s）**——core27 + reliability37 + stability17 + gui20 + node_rule44 + send_safety54 + api_sync74 + ui_framework30；日志 docs/测试日志_TP-UI-001.md、报告 docs/测试报告_TP-UI-001.md（五类标注+§9 验收对照）；windows 冒烟+11 张截图
+- 全量（TP-016 轮）：**273 项全部通过（54.958s）**；日志 docs/测试日志_0.1.6.md、报告 docs/测试报告_0.1.6.md（五类标注）
 - 专项（TP-016）：74 项 OK（11.729s）；compileall 通过；windows 原生冒烟通过（标题 0.1.6、主表 12 列、两对话框、安全关闭）
 - 历史轮次：FIX01 199 项（38.490s）、复审 192 项、首轮 182 项日志均完整保留（docs/测试日志_0.1.5*.md）
 - 旧测试全保留、不删除不跳过；本轮唯一适配：test_send_safety 迁移版本断言改引用 SCHEMA_VERSION 并增强 v6 列断言（书面豁免见测试报告第三节）；历史轮豁免记录原样保留
@@ -94,6 +105,10 @@
   - a1dd425289259caa7b1398ae8afc81662585ff5c feat(ui): 外部平台配置/任务群/自动同步与展示
   - da48871be9b6e4db0f34344e13677de27ab51fe3 test(sync): 专项测试74项+迁移版本断言适配
   - 其后为 build(docs) 版本收口提交，完整 ID 以远程分支最新 HEAD 为准（docs/PR材料_TP-016.md）
+- TP-UI-001 轮新增提交（基线 58219f7c5ed89ce605ed9b80816d941b1357357e）：
+  - 3669f373409bc46499d2ac98e62781d7c2d9154b feat(ui): 统一主窗口框架/导航/顶栏/十页/主题组件/托盘
+  - b20e22537acf0aa04688253a4aa321e87194c067 test(ui): 界面框架专项测试30项
+  - 其后为 docs(ui) 文档收口提交，完整 ID 以远程分支最新 HEAD 为准
 - 历史分支：feature/TP-015-send-safety（基于 origin/develop=6a2b38f；main 未经审核不动）
 - a8680908686bf1efdcc5984ef1c76156987ec254 feat(db): v4迁移
 - 7ef729969122defaba64f692f6d8f95f7189c526 feat(send): 发送授权与节点协调

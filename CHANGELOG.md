@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## 0.1.6 增量：TP-UI-001 正式版 UI 设计规范与框架（2026-12-22）
+
+基线：TP-016 收口 HEAD `58219f7c5ed89ce605ed9b80816d941b1357357e`（feature/TP-016-api-sync-foundation）。**版本保持 0.1.6，同分支同 ZIP 增量交付，不另起分支**（任务书 §10）。**本轮零数据库迁移（沿用 v6）**；单节点 wxid 规则与发送安全机制零回退；旧 273 项测试零删除/跳过/放宽、零豁免。全量 **303 项 OK（69.286s）**＝273 基线 + 30 界面专项。**完成后仅推送功能分支，不合并 PR，待审核。**
+
+### 新增
+- **feat(ui)**（`3669f373409bc46499d2ac98e62781d7c2d9154b`，22 文件 +1799/−46）：统一主窗口壳（Sidebar 固定导航 + TopBar 状态栏 + QStackedWidget 十页，默认 1280×800）；styles/theme.py 唯一视觉来源（蓝色主色/浅色商务/按钮 32/输入框 30/行高 30/圆角 6）；components 五件（status_badge 唯一 STATUS_LABELS/status_card/feedback/sidebar/topbar）；pages 十页（工作台真实 SQLite 统计卡片+最近任务详情、任务管理时间区间筛选、发送计划只读、群配置分开保存+updated_at、同步页 Key 掩码+模拟标注、发送记录筛选、人工核验存活守卫、节点设置、授权占位禁用、系统设置 ui_settings 持久化+日志/数据库状态）；系统托盘（双击恢复/右键退出走原安全关闭）；closeEvent 前置托盘分支（默认 close_action=exit 走原流程）；repository 追加 dashboard_stats/recent_tasks/search_send_logs 三只读方法；task_group_service 写 updated_at。既有服务/信号/双 QThread runner/关闭超时保护/旧对话框全部保留。
+- **test(ui)**（`b20e22537acf0aa04688253a4aa321e87194c067`，+440）：tests/test_ui_framework.py 30 项（导航 5/线程连接不重复 2/首页真实统计 3/Key 安全 4/时间筛选 2/群配置 2/记录与计划 2/核验安全 2/窗口行为 8）。
+
+### 测试记录（真实执行）
+- `python -m compileall -q taskpilot tests main.py` → 通过。
+- 壳重构先行回归 `tests.test_gui tests.test_api_sync` → 94 项 OK（20.740s）。
+- 全量 `python -X utf8 -m unittest discover -s tests -v`（offscreen）→ **Ran 303 tests in 69.286s OK**（core27/reliability37/stability17/gui20/node_rule44/send_safety54/api_sync74/ui_framework30）。完整日志 docs/测试日志_TP-UI-001.md。
+- windows 真实平台冒烟 SMOKE_OK（启动/十页切换/最大化还原/1280→1024 缩放/安全关闭）；11 张页面截图 docs/ui_screenshots_0.1.6/（125% DPI 真实渲染）。
+- 测试过程问题如实记录：窗口最小宽度被表格撑爆→七表格改 Interactive+固定列宽+顶栏滚动容器；详见测试报告第四节。
+
+### 新增文档
+- docs/UI设计规范_TP-UI-001.md（长期界面基准）、docs/测试报告_TP-UI-001.md（五类标注+§9 验收对照）、docs/测试日志_TP-UI-001.md（303 项逐条全文）、docs/文件修改清单_TP-UI-001.md、docs/已知问题与下一步建议_TP-UI-001.md（含已实现/未实现清单+模拟真实对照表）；README/PROJECT_STATE/PR材料_TP-016 增补本轮节。
+
+### 如实记录的限制
+- 发送/同步仍为模拟（界面明确标注）；企微登录检测/授权/开机启动/检查更新未实现（禁用或"未接入"）；API Key 加密仍未实现；托盘人工交互/高 DPI 组合/长时间运行未人工验收。
+
+### 删除
+- 无文件删除、无测试删除/跳过/放宽（本轮零豁免）。
+
 ## 0.1.6 开发测试版（2026-12-22）——TP-016 外部平台任务同步基础模块与 API 任务群配置
 
 基线：0.1.5.1 HEAD `9b0095487477fdea1b084e17da86203a38b9751e`（feature/TP-015-send-safety，**尚未通过审核、未合并 develop**）。新分支 `feature/TP-016-api-sync-foundation` 增量开发，未推倒重写、未换技术栈、未删既有功能与历史数据。**数据库 v5→v6（只增不改不删）**。全量 **273 项 OK**（199 基线 + 74 专项新增）。**完成后仅推送功能分支，不合并 PR，待审核。**
