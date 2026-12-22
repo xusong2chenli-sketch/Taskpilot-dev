@@ -11,9 +11,9 @@
 | 文档提交 / 远程 HEAD | 411aebd（docs：测试报告＋豁免记录＋清单＋对照表＋已知问题＋原始日志） |
 | 已推送 | origin 63cde77..411aebd（main/develop 未触碰，未合并，未打 Tag） |
 | 交付包 | D:\TaskPilot\TaskPilot_开发测试版_0.1.8-R2.zip |
-| 文件数 | 227 |
-| 大小 | 12,868,384 字节（约 12.27 MB） |
-| SHA256 | 4d4a99591db0384aed7455cb6140fab9bfbe10cc97772bf965af3abf6dff4571 |
+| 文件数 | 228 |
+| 大小 | 12,871,270 字节（约 12.27 MB） |
+| SHA256 | 88281f88436d3fa02c1f054cf6676fdf33453e77f03d3bdbdacf1058957ab27f |
 | 全新目录解压启动 | ✅ 通过（临时目录解压→offscreen 启动：APP_VERSION=0.1.8-R2、10 页、主表 13 列、SMOKE_OK） |
 
 ## 二、完成内容（对照任务书）
