@@ -242,6 +242,10 @@ API_CONFIG_DEFAULT = {
     "last_sync_at": None,
     "last_sync_result": None,
     "last_sync_error": None,
+    # TP-API-001（0.1.8）：API 模式与增量同步游标（JSON 内扩展键，零迁移；
+    # 旧库缺键由 ApiConfigService.get_config 兜底）。真实模式未完成适配前禁止启用。
+    "api_mode": "mock",
+    "incremental_cursor": None,
 }
 API_TASK_GROUP_CONFIG_DEFAULT = {
     "enabled": False,

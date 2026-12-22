@@ -123,6 +123,84 @@ class SyncService:
         except (TypeError, ValueError):
             return "", "原始报文无法序列化，仅保留标准字段快照"
 
+    def _apply_content_change(self, existing: dict, item: dict, index: int, errors: list) -> bool:
+        """TP-API-001：重复任务的内容变更检测与条件更新。返回是否实际更新。
+
+        触发条件：item 带 updated_at 且与已存 external_updated_at 不同（推进），
+        且内容字段（title/group_name/message/scheduled_at）至少一项变化。
+        旧 MockTaskAdapter 记录无 updated_at → 不触发（旧行为零变化）。
+        wxid 变更：不更新执行归属；与本机节点不匹配时按安全策略置 paused。
+        sending/needs_review/终态：仓储条件更新拒绝，只记日志（发送保护）。"""
+        new_updated = str(item.get("updated_at", "") or "").strip()
+        old_updated = str(existing.get("external_updated_at") or "").strip()
+        if not new_updated or new_updated == old_updated:
+            return False
+        # wxid 变更保护：单节点规则不因内容更新被绕过
+        new_wxid = item.get("wxid")
+        new_wxid_text = "" if new_wxid is None else str(new_wxid)
+        if new_wxid_text != (existing.get("wxid") or ""):
+            ok, reason = self.node.validate_task_wxid(new_wxid_text)
+            if not ok:
+                try:
+                    self.status_service.apply_external_status(
+                        existing["id"], "paused", source="api",
+                        reason=f"外部任务 wxid 变更且与本机节点不匹配，按安全策略暂停：{reason}")
+                except Exception as e:
+                    logger.error("wxid 变更保护落库异常（任务 %s 保留原状态）：%s", existing["id"], e)
+                errors.append({"index": index, "external_task_id": existing.get("external_task_id"),
+                               "kind": "wxid_change", "reason": "外部任务 wxid 变更，不更新执行归属"})
+            return False
+        fields = {}
+        for key in ("title", "group_name", "message"):
+            new_val = str(item.get(key, "") or "").strip()
+            if new_val and new_val != (existing.get(key) or ""):
+                fields[key] = new_val
+        new_sched_raw = str(item.get("scheduled_at", "") or "").strip()
+        if new_sched_raw:
+            try:
+                new_sched = normalize_scheduled_at(new_sched_raw)
+            except SyncError as e:
+                errors.append({"index": index, "external_task_id": existing.get("external_task_id"),
+                               "kind": e.kind.value, "reason": f"变更后的计划时间非法：{e}"})
+                return False
+            if new_sched != (existing.get("scheduled_at") or ""):
+                fields["scheduled_at"] = new_sched
+        if not fields:
+            # 仅 updated_at 推进但内容无变化：只刷新追溯时间戳，不计更新
+            return False
+        try:
+            changed = self.repo.apply_external_content_update(
+                existing["id"], fields, new_updated,
+                reason="外部任务内容变更", source="api",
+                external_task_id=existing.get("external_task_id"))
+        except Exception as e:
+            logger.error("外部任务内容更新异常（任务 %s 保留原内容）：%s", existing["id"], e)
+            errors.append({"index": index, "external_task_id": existing.get("external_task_id"),
+                           "kind": "update_error", "reason": f"内容更新异常：{e}"})
+            return False
+        if changed:
+            # 快照同步刷新（失败不影响已更新任务）
+            try:
+                raw_json, redact_note = self._redacted_raw(item)
+                meta = self.repo.get_external_meta(existing.get("external_task_id")) or {}
+                meta.update({"task_id": existing["id"],
+                             "external_task_id": existing.get("external_task_id"),
+                             "title": fields.get("title", existing.get("title") or ""),
+                             "wxid": existing.get("wxid"),
+                             "group_name": fields.get("group_name", existing.get("group_name")),
+                             "message": fields.get("message", existing.get("message")),
+                             "scheduled_at": fields.get("scheduled_at", existing.get("scheduled_at")),
+                             "status": str(item.get("status", "") or existing.get("external_status") or "pending"),
+                             "source": "api",
+                             "external_created_at": str(item.get("created_at", "") or "") or existing.get("external_created_at"),
+                             "external_updated_at": new_updated,
+                             "raw_json": raw_json, "redact_note": redact_note,
+                             "synced_at": datetime.now().strftime(SCHEDULED_AT_FORMAT)})
+                self.repo.upsert_external_meta(meta)
+            except Exception as e:
+                logger.error("内容变更后快照刷新失败（任务 %s 已更新，不影响同步）：%s", existing["id"], e)
+        return changed
+
     def import_tasks(self, records, detailed: bool = False) -> dict:
         """校验、去重并入库。
 
@@ -138,6 +216,7 @@ class SyncService:
         skipped_wxid_mismatch, skipped_wxid_empty = 0, 0
         skipped_duplicate, skipped_format, skipped_node_change = 0, 0, 0
         status_changes = 0
+        updated = 0  # TP-API-001：外部任务内容变更更新数
         errors: list[dict] = []
         # 0.1.6：节点修改期间整批拒绝导入（不入库、不破坏已有任务）
         if self._node_change_locked():
@@ -181,6 +260,11 @@ class SyncService:
                             status_changes += 1
                     except Exception as e:
                         logger.error("外部状态同步异常（任务 %s 保留原状态）：%s", existing["id"], e)
+                # TP-API-001 §6：任务变更检测——外部 updated_at 推进且内容字段
+                # 有变化时条件更新（sending/needs_review/终态保护，不打断发送）。
+                # wxid 变更不更新执行归属：不匹配本机节点时按安全策略暂停。
+                if self._apply_content_change(existing, item, index, errors):
+                    updated += 1
                 continue
             raw_wxid = item.get("wxid")
             # NULL/缺 key → 空串（不得把 None 转成字面量 "None" 参与匹配）
@@ -267,6 +351,7 @@ class SyncService:
         return {**stats, "fetched": fetched, "failed": failed,
                 "skipped_duplicate": skipped_duplicate, "skipped_format": skipped_format,
                 "skipped_node_change": skipped_node_change, "status_changes": status_changes,
+                "updated": updated,
                 "errors": errors,
                 "simulated": bool(self.adapter is None or self.adapter.simulated)}
 
@@ -298,8 +383,20 @@ class SyncService:
         return result
 
     def _sync_now_locked(self) -> dict:
+        # TP-API-001：支持增量的适配器（HTTP 模拟平台）按持久化游标拉取；
+        # 旧 MockTaskAdapter 无 supports_incremental → 原样全量（行为零变化）。
+        incremental = bool(getattr(self.adapter, "supports_incremental", False))
+        cursor = None
+        if incremental:
+            try:
+                cursor = self.api_config.get_config().get("incremental_cursor") or None
+            except Exception:
+                cursor = None
         try:
-            records = self.adapter.fetch_tasks()
+            if incremental:
+                records = self.adapter.fetch_tasks(updated_since=cursor)
+            else:
+                records = self.adapter.fetch_tasks()
         except SyncError as e:
             logger.warning("同步失败：kind=%s reason=%s", e.kind.value, e)
             return {"inserted": 0, "skipped": 0, "skipped_wxid_mismatch": 0, "skipped_wxid_empty": 0,
@@ -314,4 +411,19 @@ class SyncService:
                     "skipped_node_change": 0,
                     "errors": [{"kind": SyncErrorKind.FORMAT.value, "reason": "适配器返回数据不是列表"}],
                     "simulated": self.adapter.simulated}
-        return self.import_tasks(records, detailed=True)
+        result = self.import_tasks(records, detailed=True)
+        # TP-API-001：HTTP 拉取成功即推进游标——单条格式/校验失败（failed 计数）
+        # 不阻塞游标：坏数据不会因重拉变好，错误已逐条记录，重拉只会反复报同一条。
+        # 整批拉取失败（SyncError）在上方提前返回，游标保留，下轮重拉同一窗口。
+        # 例外：节点未配置/修改中整批拒绝导入时保留游标（任务尚未入库，
+        # 推进游标会导致节点就绪后永久漏拉），配合去重保证不丢任务、不重复入库。
+        node_blocked = bool(result.get("skipped_node_change")) or any(
+            e.get("kind") in ("node", "node_change") for e in result.get("errors", []))
+        if incremental and not node_blocked:
+            new_cursor = getattr(self.adapter, "last_max_updated_at", None)
+            if new_cursor:
+                try:
+                    self.api_config.set_incremental_cursor(new_cursor)
+                except Exception as e:
+                    logger.error("增量游标持久化失败（下轮将重拉，去重兜底）：%s", e)
+        return result

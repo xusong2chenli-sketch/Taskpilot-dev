@@ -381,6 +381,52 @@ class TaskRepository:
                 (task_id, external_task_id, source, external_status, from_status, new_status, reason))
             return True
 
+    def apply_external_content_update(self, task_id: int, fields: dict, external_updated_at: str,
+                                      reason: str = "外部任务内容变更", source: str = "api",
+                                      external_task_id: Optional[str] = None,
+                                      allowed_from: tuple = ("pending", "retry_wait", "paused", "stopped")) -> bool:
+        """外部任务内容变更的条件落库（TP-API-001，单事务）。
+
+        仅当任务当前状态在 allowed_from 内才更新内容字段（title/group_name/
+        message/scheduled_at）与 external_updated_at/synced_at，并同事务写
+        同步日志。sending/needs_review/终态不在允许集内——不打断在途发送保护。
+        fields 只允许内容四字段；wxid 不在此更新（节点归属变更须走状态保护路径）。
+        返回是否实际变更。"""
+        allowed_fields = {"title", "group_name", "message", "scheduled_at"}
+        sets, params = [], []
+        for key, value in fields.items():
+            if key not in allowed_fields:
+                raise ValueError(f"不允许更新字段：{key}")
+            sets.append(f"{key}=?")
+            params.append(value)
+        if not sets:
+            return False
+        sets += ["external_updated_at=?", "synced_at=?", "updated_at=CURRENT_TIMESTAMP"]
+        from datetime import datetime
+        now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        params += [external_updated_at, now, task_id]
+        with self.db.transaction() as c:
+            row = c.execute("SELECT status, external_status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if row is None:
+                return False
+            from_status = row["status"]
+            if from_status not in allowed_from:
+                c.execute("""INSERT INTO sync_status_logs(task_id,external_task_id,source,external_status,
+                        from_status,to_status,reason) VALUES(?,?,?,?,?,?,?)""",
+                    (task_id, external_task_id, source, row["external_status"],
+                     from_status, from_status, reason + "（在途发送/终态保护，未更新）"))
+                return False
+            placeholders = ",".join(sets[:-1])  # updated_at=CURRENT_TIMESTAMP 无占位符
+            cur = c.execute(f"UPDATE tasks SET {placeholders} WHERE id=? AND status=?",
+                            params + [from_status])
+            if cur.rowcount == 0:
+                return False
+            c.execute("""INSERT INTO sync_status_logs(task_id,external_task_id,source,external_status,
+                    from_status,to_status,reason) VALUES(?,?,?,?,?,?,?)""",
+                (task_id, external_task_id, source, row["external_status"],
+                 from_status, from_status, reason))
+            return True
+
     # ---- TP-UI-001：工作台首页真实统计 / 发送记录查询（只读，不改表结构） ----
 
     def dashboard_stats(self, today: str) -> dict:

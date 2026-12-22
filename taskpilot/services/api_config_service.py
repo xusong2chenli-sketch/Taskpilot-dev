@@ -24,6 +24,12 @@ logger = logging.getLogger(__name__)
 STATE_UNCONFIGURED = "unconfigured"
 STATE_MOCK_ONLY = "mock_only"
 
+# TP-API-001：API 模式（模拟平台 / 真实平台）。真实模式未完成适配前禁止启用。
+MODE_MOCK = "mock"
+MODE_REAL = "real"
+# 配置默认扩展键（并入 api_config JSON，零迁移；旧库缺键按默认兜底）
+API_MODE_DEFAULT = MODE_MOCK
+
 def mask_api_key(key) -> str:
     """API Key 掩码：任何日志/展示/报告只允许出现本函数结果。"""
     text = str(key or "")
@@ -57,6 +63,9 @@ class ApiConfigService:
                     data.update(parsed)
             except (ValueError, TypeError):
                 logger.warning("API 配置 JSON 损坏，回退默认配置（不输出原文）")
+        # TP-API-001：旧库/旧配置缺新键时兜底（零迁移，不改既有键值）
+        data.setdefault("api_mode", API_MODE_DEFAULT)
+        data.setdefault("incremental_cursor", None)
         return data
 
     def _save(self, config: dict) -> None:
@@ -77,14 +86,41 @@ class ApiConfigService:
         return self.get_config()
 
     def clear_config(self) -> dict:
-        """清空地址与 Key（保留自动同步开关与历史同步结果字段）。"""
+        """清空地址与 Key（保留自动同步开关与历史同步结果字段）。
+        TP-API-001：同时清空增量游标，避免换平台后旧游标误过滤新数据。"""
         config = self.get_config()
         config["base_url"] = ""
         config["api_key"] = ""
         config["connection_state"] = STATE_UNCONFIGURED
+        config["incremental_cursor"] = None
         self._save(config)
-        logger.info("API 配置已清空（地址与 Key 移除）")
+        logger.info("API 配置已清空（地址、Key 与增量游标移除）")
         return self.get_config()
+
+    # ---- TP-API-001：API 模式与增量游标 ----
+    def set_api_mode(self, mode) -> dict:
+        """设置 API 模式。真实模式在获得正式 API 文档并完成适配前禁止启用。"""
+        mode = str(mode or "").strip().lower()
+        if mode == MODE_REAL:
+            raise ValueError(
+                "真实平台模式尚未完成适配：未获得外部平台正式 API 文档（openapi.json），"
+                "禁止启用真实模式。请先使用模拟平台模式。")
+        if mode != MODE_MOCK:
+            raise ValueError("API 模式非法：仅支持 mock（模拟平台）")
+        config = self.get_config()
+        config["api_mode"] = MODE_MOCK
+        self._save(config)
+        logger.info("API 模式已设置：模拟平台（本地 HTTP 模拟服务，非真实业务平台）")
+        return self.get_config()
+
+    def set_incremental_cursor(self, cursor) -> None:
+        """持久化增量同步游标（外部平台 updated_at 最大值，原始字符串）。"""
+        config = self.get_config()
+        config["incremental_cursor"] = str(cursor) if cursor else None
+        self._save(config)
+
+    def get_incremental_cursor(self):
+        return self.get_config().get("incremental_cursor")
 
     def set_auto_sync_enabled(self, enabled: bool) -> dict:
         config = self.get_config()
@@ -117,6 +153,7 @@ class ApiConfigService:
             "wxid_empty": summary.get("skipped_wxid_empty", summary.get("wxid_empty", 0)),
             "format_error": summary.get("skipped_format", summary.get("format_error", 0)),
             "failed": summary.get("failed", 0),
+            "updated": summary.get("updated", 0),
             "simulated": summary.get("simulated", True),
         }
         config["last_sync_error"] = str(error) if error else None
@@ -137,3 +174,29 @@ class ApiConfigService:
                        % mask_api_key(config.get("api_key")))
         logger.info("API 连接测试：%s", message)
         return {"ok": False, "message": message}
+
+    def test_mock_connection(self) -> dict:
+        """TP-API-001：测试与本地模拟平台的连接（真实 HTTP GET /health）。
+
+        仅验证模拟服务可达，绝不声称真实平台连接成功；文案不含"连接成功"。
+        日志只输出掩码，不输出 Key 原文。延迟导入适配器避免循环依赖。"""
+        config = self.get_config()
+        base_url = str(config.get("base_url") or "").strip()
+        api_key = str(config.get("api_key") or "").strip()
+        if not base_url or not api_key:
+            message = ("模拟平台未配置：请先填写模拟 API 地址与 API Key"
+                       "（可先独立启动模拟平台服务获取）。")
+            logger.info("模拟平台连接测试：%s", message)
+            return {"ok": False, "message": message, "simulated": True}
+        from ..adapters.mock_api_adapter import HttpMockApiAdapter
+        try:
+            adapter = HttpMockApiAdapter(base_url, api_key, timeout=5)
+            result = adapter.health_check()
+        except Exception as e:
+            # 异常消息可能含 URL，不含 Key；仍统一走安全文案
+            logger.error("模拟平台连接测试异常：%s", e)
+            result = {"ok": False,
+                      "message": "模拟平台连接失败：%s（请确认模拟服务已启动、地址与 Key 正确）" % e,
+                      "simulated": True}
+        logger.info("模拟平台连接测试：ok=%s Key=%s", result.get("ok"), mask_api_key(api_key))
+        return result
