@@ -414,7 +414,8 @@ class TaskRepository:
 
     def search_send_logs(self, keyword: str = "", success=None, limit: int = 500) -> list[dict]:
         """发送记录页查询（TP-UI-001 §5.5）：日志 JOIN 任务，附群名/消息摘要/外部编号。
-        keyword 模糊匹配任务ID/群名称/详情；success=None 全部 / True 成功 / False 失败。"""
+        keyword 模糊匹配任务ID/外部任务编号/群名称/详情（TP-UI-002-05 扩展外部编号）；
+        success=None 全部 / True 成功 / False 失败。"""
         sql = """SELECT l.*, t.group_name AS task_group, t.message AS task_message,
                 t.external_task_id AS task_external_id
                 FROM send_logs l LEFT JOIN tasks t ON t.id=l.task_id WHERE 1=1"""
@@ -423,10 +424,12 @@ class TaskRepository:
             sql += " AND l.success=?"
             params.append(int(bool(success)))
         if keyword:
-            sql += (" AND (CAST(l.task_id AS TEXT) LIKE ? ESCAPE '\\' OR t.group_name LIKE ? ESCAPE '\\'"
-                    " OR l.detail LIKE ? ESCAPE '\\')")
+            # TP-UI-002-05：外部编号双来源匹配——日志自带编号（核验等写入）或任务表编号（add_send_log 不写日志列）
+            sql += (" AND (CAST(l.task_id AS TEXT) LIKE ? ESCAPE '\\' OR l.external_task_id LIKE ? ESCAPE '\\'"
+                    " OR t.external_task_id LIKE ? ESCAPE '\\'"
+                    " OR t.group_name LIKE ? ESCAPE '\\' OR l.detail LIKE ? ESCAPE '\\')")
             kw = "%" + _escape_like(keyword) + "%"
-            params.extend([kw, kw, kw])
+            params.extend([kw, kw, kw, kw, kw])
         sql += " ORDER BY l.id DESC LIMIT ?"
         params.append(int(limit))
         with self.db.transaction() as c:

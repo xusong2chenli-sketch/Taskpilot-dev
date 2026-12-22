@@ -100,13 +100,22 @@ class ApiConfigService:
         return bool(config.get("base_url")) and bool(config.get("api_key"))
 
     def record_sync_result(self, summary: dict, error=None) -> None:
-        """记录最近一次同步时间/结果/错误（摘要不得包含 Key）。"""
+        """记录最近一次同步时间/结果/错误（摘要不得包含 Key）。
+
+        0.1.7 TP-UI-002-03：持久化完整七项统计（获取/新增/重复跳过/wxid不匹配/
+        wxid为空/格式错误/失败）。旧四键 inserted/skipped/failed/simulated 保留，
+        兼容 0.1.6 摘要与既有测试；detailed 摘要缺键时按 0 兜底。"""
         config = self.get_config()
         from datetime import datetime
         config["last_sync_at"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
         config["last_sync_result"] = {
+            "fetched": summary.get("fetched", 0),
             "inserted": summary.get("inserted", 0),
             "skipped": summary.get("skipped", 0),
+            "duplicate_skipped": summary.get("skipped_duplicate", summary.get("duplicate_skipped", 0)),
+            "wxid_mismatch": summary.get("skipped_wxid_mismatch", summary.get("wxid_mismatch", 0)),
+            "wxid_empty": summary.get("skipped_wxid_empty", summary.get("wxid_empty", 0)),
+            "format_error": summary.get("skipped_format", summary.get("format_error", 0)),
             "failed": summary.get("failed", 0),
             "simulated": summary.get("simulated", True),
         }
