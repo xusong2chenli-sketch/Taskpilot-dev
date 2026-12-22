@@ -12,7 +12,7 @@
 | 本轮提交 | 六模块提交见 §七（ea97cf7 / 849449d / 094a390 / a5dc59a / 3c6dcbab / 6b08c29，完整 ID 见 §七） |
 | 最终 HEAD | 以远程分支最新提交为准（含提交号回填与打包复验补记提交） |
 | 数据库 | SCHEMA_VERSION=6，**零迁移**（加密 Key/群映射缓存/职位模板均存既有 app_settings JSON 键） |
-| 交付包 | TaskPilot_开发测试版_0.1.8-R1.zip（校验值待打包后回填） |
+| 交付包 | TaskPilot_开发测试版_0.1.8-R1.zip（195 文件，5,955,969 字节；SHA256 见 §七） |
 
 ## 二、验收标准逐条状态（任务书 §九，14 条）
 
@@ -90,4 +90,11 @@
 | test(api) | R1 专项 84 项＋3 处书面豁免 | 3c6dcbab02580016b418a4b3565d6e7cc3b8ae89 |
 | docs(api) | R1 交付文档＋README/CHANGELOG/STATE 升 0.1.8-R1 | 6b08c29bf9c08009fc379ed68a31ccaf68a24c30 |
 
-ZIP SHA256：待回填 ｜ 解压复验：待执行
+ZIP SHA256：`75b1bf56d8ab20e136661e2bcba27494c099461a2b2a3e265e1aaeac93e2854e`（195 文件，5,955,969 字节；含双原始日志＋16 张 R1 截图；排除 __pycache__/.db）
+
+解压独立复验（临时目录，2026-12-22）：
+- compileall（taskpilot/tests/main.py）通过；
+- R1 专项 84 项复跑 **OK（41.437s，EXIT=0）**；
+- windows 独立启动冒烟 **SMOKE_OK**（标题"TaskPilot - 开发测试版 0.1.8-R1"，临时演示库，安全关闭 EXIT=0）。
+
+推送记录：ba0a312..07b6675 → origin/feature/TP-API-001-mock-platform-api（经本机系统代理＋openssl 证书后端；原 6528 代理端口已关闭、schannel 经代理握手挂起，如实记录处置过程，未改系统设置）。

@@ -138,7 +138,9 @@
   - a5dc59a062c85644c50863ec92ad7462517425e2 feat(ui): 真实只读模式UI增量+职位消息预览+外部群映射区+版本0.1.8-R1
   - 3c6dcbab02580016b418a4b3565d6e7cc3b8ae89 test(api): R1专项84项(本地桩只读)+3处旧断言书面豁免
   - 6b08c29bf9c08009fc379ed68a31ccaf68a24c30 docs(api): TP-API-001-R1交付文档+README/CHANGELOG/STATE升0.1.8-R1
-  - 其后为提交号回填与打包复验补记提交，最终 HEAD 以远程分支 feature/TP-API-001-mock-platform-api 最新提交为准
+  - 07b6675ff6ce2a5e1886e386ee0691faeba5ecaa docs(api): 回填TP-API-001-R1六模块提交完整Commit ID
+  - 其后为打包复验补记提交，最终 HEAD 以远程分支 feature/TP-API-001-mock-platform-api 最新提交为准
+- 交付包：TaskPilot_开发测试版_0.1.8-R1.zip（195 文件，5,955,969 字节，SHA256=75b1bf56d8ab20e136661e2bcba27494c099461a2b2a3e265e1aaeac93e2854e）；解压独立复验：compileall 通过＋84 项 OK（41.437s）＋windows 启动冒烟 SMOKE_OK（标题 0.1.8-R1）。推送 ba0a312..07b6675（系统代理 33210＋openssl 后端；6528 端口已关闭、schannel 挂起如实记录）。
 - TP-API-001 轮新增提交（按模块）：
   - c201196f26441d3899e964ebc31645cb38d1250d feat(mock-platform): 独立模拟平台HTTP服务（鉴权/分页/增量/CRUD/故障注入/fixtures）
   - e64af3807ba2f0345f95996c2736f7b0d8baab38 feat(sync): HTTP适配器+增量游标+变更检测+内容更新白名单+模拟连接测试
