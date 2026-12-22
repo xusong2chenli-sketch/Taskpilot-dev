@@ -7,10 +7,12 @@ API Base URL / API Key（输入可见性切换，保存后默认掩码）/ 连�
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QLineEdit, QCheckBox, QSpinBox, QFormLayout, QTableWidget, QHeaderView,
-                               QTableWidgetItem, QMessageBox)
+                               QTableWidgetItem, QMessageBox, QComboBox)
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QStandardItemModel
 
 from ...services.settings_service import MIN_SYNC_INTERVAL, MAX_SYNC_INTERVAL
-from ...services.api_config_service import mask_api_key
+from ...services.api_config_service import mask_api_key, MODE_MOCK, MODE_REAL
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
 from ..styles import theme
 
@@ -31,7 +33,26 @@ class SyncPage(QWidget):
         layout.addWidget(hint("当前未获得外部平台正式 API 文档：同步使用模拟数据源验证流程，不发起真实请求。"
                               "API Key 以密码形式显示、保存后掩码展示，不会写入日志；"
                               "本地存储加密尚未实现（明文保存，请勿在共用电脑填写真实密钥）。", "warn"))
+        # TP-API-001 §9：模拟模式醒目标注（常驻，不可关闭）
+        self.mock_banner = hint("当前连接的是 TaskPilot 本地模拟平台，不是真实业务平台。"
+                                "模拟平台需独立启动（python -m mock_platform），通过真实 HTTP 请求同步；"
+                                "未配置模拟地址时使用内置示例数据（Mock）。", "warn")
+        layout.addWidget(self.mock_banner)
         form = QFormLayout()
+        # TP-API-001 §9：API 模式选择——模拟平台可选；真实平台禁用（未完成适配）
+        self.api_mode = QComboBox()
+        mode_model = QStandardItemModel(self.api_mode)
+        from PySide6.QtGui import QStandardItem
+        mock_item = QStandardItem("模拟平台（本地 HTTP 模拟服务）")
+        mock_item.setData(MODE_MOCK, Qt.UserRole)
+        real_item = QStandardItem("真实平台（未适配，待正式 API 文档，禁用）")
+        real_item.setData(MODE_REAL, Qt.UserRole)
+        real_item.setEnabled(False)
+        mode_model.appendRow(mock_item)
+        mode_model.appendRow(real_item)
+        self.api_mode.setModel(mode_model)
+        self.api_mode.setCurrentIndex(0)
+        form.addRow("API 模式", self.api_mode)
         self.base_url = QLineEdit()
         self.base_url.setPlaceholderText("https://平台地址（待正式 API 文档确定）")
         form.addRow("API 服务地址", self.base_url)
@@ -113,6 +134,10 @@ class SyncPage(QWidget):
     def refresh(self):
         try:
             config = self.win.api_config.get_config()
+            # TP-API-001：回填 API 模式（真实模式禁用，任何情况回弹到模拟）
+            mode = config.get("api_mode", MODE_MOCK)
+            idx = self.api_mode.findData(mode, Qt.UserRole)
+            self.api_mode.setCurrentIndex(idx if idx >= 0 else 0)
             self.base_url.setText(config.get("base_url") or "")
             self.api_key.setText(config.get("api_key") or "")
             self.api_key.setEchoMode(QLineEdit.Password)
@@ -136,6 +161,7 @@ class SyncPage(QWidget):
             if isinstance(result, dict):
                 # 旧版配置（0.1.6 四键）缺细分键时按 0 展示，不伪造数据
                 result_text = (f"获取 {result.get('fetched', 0)} / 新增 {result.get('inserted', 0)} / "
+                               f"变更 {result.get('updated', 0)} / "
                                f"重复 {result.get('duplicate_skipped', 0)} / "
                                f"wxid不匹配 {result.get('wxid_mismatch', 0)} / "
                                f"wxid为空 {result.get('wxid_empty', 0)} / "
@@ -181,6 +207,8 @@ class SyncPage(QWidget):
         self._set_actions_enabled(False)
         try:
             self.win.api_config.save_config(self.base_url.text(), self.api_key.text())
+            # TP-API-001：保存 API 模式（真实模式服务层直接拒绝并提示）
+            self.win.api_config.set_api_mode(self.api_mode.currentData(Qt.UserRole) or MODE_MOCK)
             self.win.api_config.set_auto_sync_enabled(self.auto_sync.isChecked())
             self.win.settings.set_sync_interval(self.interval.value())
             self.win.apply_sync_settings()
@@ -208,9 +236,18 @@ class SyncPage(QWidget):
             self._set_actions_enabled(True)
 
     def test_connection(self):
+        """TP-API-001：模拟模式且已保存地址+Key → 真实 HTTP 探测本地模拟平台；
+        否则保持旧行为（明确提示尚未配置真实接口，不伪造连接成功）。"""
         try:
-            result = self.win.api_config.test_connection()
-            QMessageBox.information(self, "连接测试（未发起真实请求）", result["message"])
+            config = self.win.api_config.get_config()
+            if (config.get("api_mode", MODE_MOCK) == MODE_MOCK
+                    and config.get("base_url") and config.get("api_key")):
+                result = self.win.api_config.test_mock_connection()
+                title = "模拟平台连接测试（真实 HTTP，非真实业务平台）"
+            else:
+                result = self.win.api_config.test_connection()
+                title = "连接测试（未发起真实请求）"
+            QMessageBox.information(self, title, result["message"])
         except Exception as exc:
             report_error(self, "连接测试失败", exc)
 

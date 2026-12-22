@@ -8,6 +8,7 @@ from ..models import Task,task_display_name
 from ..services.task_service import TaskService
 from ..services.scheduler import TaskScheduler
 from ..services.sync_service import SyncService,MockTaskAdapter
+from ..adapters.mock_api_adapter import HttpMockApiAdapter  # TP-API-001：真实 HTTP 模拟平台适配器
 from ..services.settings_service import SettingsService,MIN_SYNC_INTERVAL,MAX_SYNC_INTERVAL
 from ..services.account_service import AccountService,AccountRepository
 from ..services.node_service import NodeService
@@ -492,9 +493,12 @@ class MainWindow(QMainWindow):
         # 0.1.6：外部平台 API 配置与 API 任务群配置（本地持久化，重启保留）
         self.api_config=ApiConfigService(repo)
         self.task_group=TaskGroupService(repo)
-        # 模拟同步：MockTaskAdapter 仅提供示例数据，不连接任何外部平台
-        self.sync=SyncService(repo, adapter=MockTaskAdapter(), node_service=self.node_service,
+        # TP-API-001：按 API 配置选择数据源——配置了模拟平台地址+Key 时用
+        # HttpMockApiAdapter（真实 HTTP 访问独立模拟服务）；否则回退内置
+        # MockTaskAdapter（示例数据，不连接任何外部平台）。真实模式未适配，禁止启用。
+        self.sync=SyncService(repo, adapter=self._build_sync_adapter(), node_service=self.node_service,
                               api_config=self.api_config, task_group=self.task_group)
+        self._sync_adapter_sig=self._sync_adapter_signature()
         self._last_sync_summary="尚未同步"; self._last_schedule_summary="尚未运行"
         self._manual_sync_pending=False
         self.setWindowTitle(f"TaskPilot - 开发测试版 {APP_VERSION}"); self.resize(1280,800)
@@ -625,11 +629,11 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self,"模拟同步","已有同步任务正在进行，本次手动同步跳过（同一时间不重复启动）。")
             return
         self._set_sync_btn_enabled(True)  # TP-UI-002：同步结束恢复按钮
-        summary=(f"[模拟同步] 获取 {result.get('fetched',0)}，新增 {result.get('inserted',0)}，跳过 {result.get('skipped',0)}"
+        summary=(f"[模拟同步] 获取 {result.get('fetched',0)}，新增 {result.get('inserted',0)}，变更 {result.get('updated',0)}，跳过 {result.get('skipped',0)}"
                  f"（重复 {result.get('skipped_duplicate',0)}，wxid不匹配 {result.get('skipped_wxid_mismatch',0)}，"
                  f"wxid为空 {result.get('skipped_wxid_empty',0)}），失败 {result.get('failed',0)}")
         self._set_sync_summary(summary)
-        if result.get("inserted") or result.get("status_changes"): self.refresh()
+        if result.get("inserted") or result.get("status_changes") or result.get("updated"): self.refresh()
         self.statusBar().showMessage(summary)
         if getattr(self,"stack",None) is not None and self.stack.currentWidget() is self.sync_page:
             self.sync_page.refresh_status()
@@ -699,9 +703,27 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
         self.sidebar.set_current(key)
         page.refresh()
-    def apply_sync_settings(self):
-        """按当前配置应用同步间隔与自动同步启停（同步页保存/外部平台配置共用）。"""
+    def _build_sync_adapter(self):
+        """TP-API-001：按 API 配置构建同步数据源。
+
+        模拟模式且地址+Key 齐备 → HttpMockApiAdapter（真实 HTTP 访问独立模拟
+        平台服务）；否则回退内置 MockTaskAdapter（示例数据）。真实模式未完成
+        适配，任何情况下不构建真实适配器。"""
         config=self.api_config.get_config()
+        if config.get("api_mode","mock")=="mock" and config.get("base_url") and config.get("api_key"):
+            return HttpMockApiAdapter(config["base_url"],config["api_key"])
+        return MockTaskAdapter()
+    def _sync_adapter_signature(self):
+        config=self.api_config.get_config()
+        return (config.get("api_mode","mock"),config.get("base_url",""),config.get("api_key",""))
+    def apply_sync_settings(self):
+        """按当前配置应用同步间隔与自动同步启停（同步页保存/外部平台配置共用）。
+        TP-API-001：配置变化时重建同步适配器（SyncWorker 持 sync 引用，替换属性即可）。"""
+        config=self.api_config.get_config()
+        signature=self._sync_adapter_signature()
+        if signature!=getattr(self,"_sync_adapter_sig",None):
+            self.sync.adapter=self._build_sync_adapter()
+            self._sync_adapter_sig=signature
         self.sync_timer.setInterval(self.settings.get_sync_interval()*1000)
         if config.get("auto_sync_enabled",True):
             if not self.sync_timer.isActive(): self.sync_timer.start()
