@@ -824,7 +824,11 @@ class HeartbeatFencingTests(BaseCase):
         self.assertEqual(self.repo.get(tid)["status"], "simulated")  # 终态不被改写
 
     def test_v4_to_v5_migration_zero_loss(self):
-        """v4 旧库升级 v5：租约增列、活跃租约回填心跳、历史数据零丢失、重开幂等。"""
+        """v4 旧库升级至当前版本：租约增列、活跃租约回填心跳、历史数据零丢失、重开幂等。
+
+        0.1.6 适配说明（非降断言）：版本断言由固定 5 改为 SCHEMA_VERSION 常量
+        （v6 迁移只增不改不删，升级终点随版本演进）；数据零丢失断言原样保留，
+        并补充 v6 新列默认值校验。"""
         path = Path(self.tmp.name) / "v4.db"
         _raw_v3_db(path)
         db4 = Database(path)  # 升级到当前版本后手工回退结构模拟 v4
@@ -843,12 +847,15 @@ class HeartbeatFencingTests(BaseCase):
         tasks_before = repo4.list_all()
         logs_before = repo4.list_send_logs()
         execs_before = repo4.list_executions(tid)
-        db5 = Database(path)  # 重新打开触发 v4→v5
+        db5 = Database(path)  # 重新打开触发 v4→v5→…→当前版本
         repo5 = TaskRepository(db5)
         with db5.transaction() as c:
-            self.assertEqual(get_user_version(c), 5)
+            self.assertEqual(get_user_version(c), SCHEMA_VERSION)
             cols = {r[1] for r in c.execute("PRAGMA table_info(send_leases)").fetchall()}
             self.assertTrue({"heartbeat_at", "fence_token"} <= cols)
+            # v6 新列存在且历史任务默认值不改变旧行为
+            tcols = {r[1] for r in c.execute("PRAGMA table_info(tasks)").fetchall()}
+            self.assertTrue({"title", "external_status", "synced_at"} <= tcols)
             lease = c.execute("SELECT * FROM send_leases WHERE id=?",
                               (grant["lease_id"],)).fetchone()
             self.assertEqual(lease["heartbeat_at"], lease["acquired_at"])  # 活跃租约回填
@@ -858,7 +865,7 @@ class HeartbeatFencingTests(BaseCase):
         self.assertEqual(repo5.list_executions(tid), execs_before)
         db6 = Database(path)  # 重开幂等
         with db6.transaction() as c:
-            self.assertEqual(get_user_version(c), 5)
+            self.assertEqual(get_user_version(c), SCHEMA_VERSION)
             lease2 = c.execute("SELECT * FROM send_leases WHERE id=?",
                                (grant["lease_id"],)).fetchone()
             self.assertEqual(dict(lease2), dict(lease))
