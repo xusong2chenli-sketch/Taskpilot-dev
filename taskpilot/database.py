@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS tasks (
  retry_count INTEGER NOT NULL DEFAULT 0,
  next_retry_at TEXT,
  last_error TEXT,
- claimed_at TEXT
+ claimed_at TEXT,
+ review_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status_time ON tasks(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_retry ON tasks(status, next_retry_at);
@@ -31,6 +32,8 @@ CREATE TABLE IF NOT EXISTS send_logs (
  simulated INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  attempt INTEGER,
+ execution_id INTEGER,
+ external_task_id TEXT,
  FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE SET NULL
 );
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -47,6 +50,56 @@ CREATE TABLE IF NOT EXISTS wx_accounts (
  instance_tag TEXT NOT NULL DEFAULT '',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+-- 0.1.5 v4：发送执行记录（幂等基础）。UNIQUE(task_id,attempt) 防重复调度重复授权；
+-- 部分唯一索引保证同一任务同时至多一个在途执行（authorized/sending）。
+CREATE TABLE IF NOT EXISTS send_executions (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ task_id INTEGER NOT NULL,
+ external_task_id TEXT,
+ attempt INTEGER NOT NULL,
+ node_wxid TEXT NOT NULL,
+ node_version INTEGER NOT NULL DEFAULT 1,
+ claim_token TEXT,
+ idempotency_key TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'authorized',
+ simulated INTEGER NOT NULL DEFAULT 1,
+ detail TEXT NOT NULL DEFAULT '',
+ started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ finished_at TEXT,
+ UNIQUE(task_id, attempt),
+ FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_exec_inflight ON send_executions(task_id)
+ WHERE status IN ('authorized','sending');
+CREATE INDEX IF NOT EXISTS idx_exec_external ON send_executions(external_task_id);
+-- 0.1.5 v4：发送授权租约。released_at IS NULL 即活跃租约；
+-- 节点修改必须等待活跃租约安全完成或转人工核验，不得绕过在途发送保护。
+CREATE TABLE IF NOT EXISTS send_leases (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ task_id INTEGER NOT NULL,
+ execution_id INTEGER NOT NULL,
+ node_wxid TEXT NOT NULL,
+ node_version INTEGER NOT NULL DEFAULT 1,
+ acquired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ released_at TEXT,
+ release_reason TEXT,
+ FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+ FOREIGN KEY(execution_id) REFERENCES send_executions(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_lease_active ON send_leases(task_id)
+ WHERE released_at IS NULL;
+-- 0.1.5 v4：人工核验日志（时间/操作/结果/原因，追加式，不删除）。
+CREATE TABLE IF NOT EXISTS review_logs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ task_id INTEGER NOT NULL,
+ execution_id INTEGER,
+ action TEXT NOT NULL,
+ reason TEXT NOT NULL,
+ result TEXT NOT NULL,
+ operator TEXT NOT NULL DEFAULT 'user',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
 """
 

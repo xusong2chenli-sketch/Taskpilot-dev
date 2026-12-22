@@ -10,6 +10,12 @@
   历史 wx_accounts：0 条→未配置；1 条→自动迁移为唯一节点（信息保留）；
   多条→待确认（不擅自选择、不删除任何记录，暂停执行等用户确认）。
   历史任务、发送日志、账号记录全部原样保留。
+- v4（0.1.5）：发送安全与幂等基础。新表 send_executions（执行记录，
+  UNIQUE(task_id,attempt) 防重复授权）、send_leases（发送授权租约）、
+  review_logs（人工核验日志）；tasks 增列 review_reason；send_logs 增列
+  execution_id/external_task_id 并回填历史日志的 external_task_id（只补空值）。
+  node_config JSON 补 version 版本标识（旧值无 version 视为 1，节点变更后递增）。
+  全部 ADD COLUMN / CREATE TABLE / 补值 DML，不修改、不删除任何既有行。
 
 迁移规则：
 - 旧库（user_version=0 且有 tasks 表）识别为 v1，先置 1 再逐级迁移（不得跳级）。
@@ -25,12 +31,16 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # 节点配置存储约定（0.1.4）：app_settings 单键 JSON，一次 UPSERT 原子写入，
 # 避免多键分写造成崩溃后半配置态。state: unconfigured/configured/pending_confirm。
+# 0.1.5：JSON 增加 version 字段（节点版本标识，发送授权快照用，变更时递增）。
 NODE_CONFIG_KEY = "node_config"
 NODE_CHANGE_LOG_KEY = "node_change_log"
+# 0.1.5：节点修改互斥锁（单键 JSON）。存在即表示节点修改进行中，
+# 发送授权拒绝启动新发送；修改完成同事务删除；崩溃遗留由恢复扫描清除。
+NODE_CHANGE_LOCK_KEY = "node_change_lock"
 
 def _now_str() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
@@ -118,8 +128,84 @@ def _migrate_2_to_3(conn: sqlite3.Connection) -> None:
                                 "未擅自选择或删除任何记录，任务执行已暂停，等待用户选定唯一节点")
         logger.warning("迁移 v2→v3：历史 %s 个账号→待确认状态，任务执行暂停，需用户选定唯一节点", len(accounts))
 
+def _migrate_3_to_4(conn: sqlite3.Connection) -> None:
+    """v3→v4：发送执行记录/租约/核验日志表 + 新列 + 节点版本标识。
+
+    只增不改不删：历史任务/日志/账号原样保留；历史 send_logs 仅回填
+    external_task_id 空值（可追溯外部任务标识），不改动任何既有字段值。
+    """
+    task_cols = _table_columns(conn, "tasks")
+    if "review_reason" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN review_reason TEXT")
+    log_cols = _table_columns(conn, "send_logs")
+    if "execution_id" not in log_cols:
+        conn.execute("ALTER TABLE send_logs ADD COLUMN execution_id INTEGER")
+    if "external_task_id" not in log_cols:
+        conn.execute("ALTER TABLE send_logs ADD COLUMN external_task_id TEXT")
+    conn.execute("""CREATE TABLE IF NOT EXISTS send_executions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL,
+        external_task_id TEXT,
+        attempt INTEGER NOT NULL,
+        node_wxid TEXT NOT NULL,
+        node_version INTEGER NOT NULL DEFAULT 1,
+        claim_token TEXT,
+        idempotency_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'authorized',
+        simulated INTEGER NOT NULL DEFAULT 1,
+        detail TEXT NOT NULL DEFAULT '',
+        started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        finished_at TEXT,
+        UNIQUE(task_id, attempt),
+        FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    )""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_exec_inflight ON send_executions(task_id)"
+                 " WHERE status IN ('authorized','sending')")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_exec_external ON send_executions(external_task_id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS send_leases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL,
+        execution_id INTEGER NOT NULL,
+        node_wxid TEXT NOT NULL,
+        node_version INTEGER NOT NULL DEFAULT 1,
+        acquired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        released_at TEXT,
+        release_reason TEXT,
+        FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+        FOREIGN KEY(execution_id) REFERENCES send_executions(id) ON DELETE CASCADE
+    )""")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_lease_active ON send_leases(task_id)"
+                 " WHERE released_at IS NULL")
+    conn.execute("""CREATE TABLE IF NOT EXISTS review_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL,
+        execution_id INTEGER,
+        action TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        result TEXT NOT NULL,
+        operator TEXT NOT NULL DEFAULT 'user',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    )""")
+    # 历史日志回填外部任务标识（仅补空值，不改不删既有数据）
+    conn.execute("""UPDATE send_logs SET external_task_id=(
+            SELECT t.external_task_id FROM tasks t WHERE t.id=send_logs.task_id)
+        WHERE external_task_id IS NULL AND task_id IS NOT NULL""")
+    # node_config 补 version 版本标识（无 version 视为 1；纯补值，其余字段原样保留）
+    row = conn.execute("SELECT value FROM app_settings WHERE key=?", (NODE_CONFIG_KEY,)).fetchone()
+    if row is not None:
+        try:
+            data = json.loads(row["value"])
+        except (ValueError, TypeError):
+            data = None
+        if isinstance(data, dict) and "version" not in data:
+            data["version"] = 1
+            conn.execute("UPDATE app_settings SET value=?,updated_at=CURRENT_TIMESTAMP WHERE key=?",
+                         (json.dumps(data, ensure_ascii=False), NODE_CONFIG_KEY))
+    logger.info("迁移 v3→v4 完成：执行记录/租约/核验日志表、review_reason、日志外部标识回填、节点版本标识（既有数据保留）")
+
 # 迁移登记处：{目标版本: 迁移函数(conn)}
-_MIGRATIONS: dict = {2: _migrate_1_to_2, 3: _migrate_2_to_3}
+_MIGRATIONS: dict = {2: _migrate_1_to_2, 3: _migrate_2_to_3, 4: _migrate_3_to_4}
 
 def apply_migrations(conn: sqlite3.Connection, schema_sql: str) -> int:
     """在已连接数据库上执行版本识别与迁移，返回最终 user_version。

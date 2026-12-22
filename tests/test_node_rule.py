@@ -187,8 +187,11 @@ class MigrationV3(NodeBase):
         db = Database(path)
         self.assertEqual(NodeService(db).get_node()["wxid"], "wx_legacy")
 
-    def test_v0_legacy_chain_to_v3(self):
-        """v0 旧库（0.1.0）逐级迁移到 v3，数据保留、节点未配置。"""
+    def test_v0_legacy_chain_to_current(self):
+        """v0 旧库（0.1.0）逐级迁移到当前版本（0.1.5=v4），数据保留、节点未配置。
+
+        0.1.5 适配（豁免表 A 类）：原 test_v0_legacy_chain_to_v3 断言终点版本 3；
+        v4 引入后迁移链终点为 SCHEMA_VERSION，测试意图（逐级不跳级、零丢失）不变。"""
         path = Path(self._tmp.name) / "v0.db"
         conn = sqlite3.connect(path)
         conn.executescript("""CREATE TABLE tasks(id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -208,7 +211,11 @@ class MigrationV3(NodeBase):
         db = Database(path)
         conn = db.connect()
         try:
-            self.assertEqual(get_user_version(conn), 3)
+            self.assertEqual(get_user_version(conn), SCHEMA_VERSION)
+            for table in ("send_executions", "send_leases", "review_logs"):
+                self.assertIsNotNone(conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                    (table,)).fetchone())
         finally:
             conn.close()
         self.assertEqual(len(TaskRepository(db).list_all()), 1)
