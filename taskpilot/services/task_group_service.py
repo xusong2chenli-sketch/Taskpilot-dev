@@ -34,7 +34,9 @@ OPERATION_LOG_LIMIT = 200  # 操作记录上限：超出截断最旧条目，防
 
 
 def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    # R3 §3：业务时间戳固定 Asia/Shanghai，不依赖系统时区
+    from ..time_utils import business_now_str
+    return business_now_str()
 
 class TaskGroupService:
     def __init__(self, repo: TaskRepository):

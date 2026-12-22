@@ -44,8 +44,12 @@ logger = logging.getLogger(__name__)
 SCHEDULED_AT_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
 def local_now_str() -> str:
-    """当前本地时间的标准存储字符串（naive，无时区偏移）。"""
-    return datetime.now().strftime(SCHEDULED_AT_FORMAT)
+    """当前业务时间（Asia/Shanghai）的标准存储字符串（naive 形态）。
+
+    R3 §3：调度口径固定业务时区，不依赖系统时区——同一任务在任何
+    系统时区的电脑上到期判定一致（存储值语义＝上海墙上时间）。"""
+    from ..time_utils import business_now_str
+    return business_now_str()
 
 class TaskScheduler:
     """扫描到期任务：原子认领 → 账号匹配 → 模拟发送 → 终态事务。

@@ -33,17 +33,11 @@ MAX_PAGES = 1000  # 分页死循环保护
 
 
 def to_local_naive(value) -> str:
-    """带时区 ISO8601 → 本地 naive 标准格式；无时区/非法原样返回（引擎记格式错误）。"""
-    text = str(value or "").strip()
-    if not text:
-        return text
-    try:
-        dt = datetime.fromisoformat(text)
-    except ValueError:
-        return text
-    if dt.tzinfo is None:
-        return text  # 存储约定 naive；引擎按两种本地格式校验
-    return dt.astimezone().strftime("%Y-%m-%dT%H:%M:%S")
+    """带时区 ISO8601 → Asia/Shanghai naive 标准格式（R3 §3：固定业务时区，
+    不依赖系统时区；委托 time_utils.to_business_naive）。
+    无时区按业务时区解释（墙钟不变）；非法原样返回（引擎记格式错误）。"""
+    from ..time_utils import to_business_naive
+    return to_business_naive(value)
 
 
 class HttpMockApiAdapter(TaskSourceAdapter):

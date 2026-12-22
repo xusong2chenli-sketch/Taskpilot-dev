@@ -402,8 +402,8 @@ class TaskRepository:
         if not sets:
             return False
         sets += ["external_updated_at=?", "synced_at=?", "updated_at=CURRENT_TIMESTAMP"]
-        from datetime import datetime
-        now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        from .time_utils import business_now_str
+        now = business_now_str()  # R3 §3：固定业务时区（naive 形态、上海语义）
         params += [external_updated_at, now, task_id]
         with self.db.transaction() as c:
             row = c.execute("SELECT status, external_status FROM tasks WHERE id=?", (task_id,)).fetchone()

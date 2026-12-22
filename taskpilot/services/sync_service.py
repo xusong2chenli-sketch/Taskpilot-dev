@@ -87,18 +87,28 @@ SENSITIVE_KEYS = frozenset({"api_key", "apikey", "token", "secret", "password", 
 
 
 def redact_sensitive(obj):
-    """递归移除凭据类字段（api_key/apikey/token/secret/password/authorization）。
+    """递归移除凭据类字段（TP-API-001-R3：统一委托 security_utils）。
 
     dict：敏感键整项移除，其余值递归处理；list/tuple：逐项递归；
     其他类型原样返回。不修改入参（返回新结构）。供任务列表/详情/职位/
     群信息缓存与错误日志快照统一复用（R2 §六）。
+    R3 强化：键名归一化匹配（大小写/下划线/驼峰/连字符）＋凭据别名扩充
+    （cookie/access_token 等），实现集中在 security_utils.redact_credentials。
     """
-    if isinstance(obj, dict):
-        return {k: redact_sensitive(v) for k, v in obj.items()
-                if str(k).lower() not in SENSITIVE_KEYS}
-    if isinstance(obj, (list, tuple)):
-        return [redact_sensitive(v) for v in obj]
-    return obj
+    from ..security_utils import redact_credentials
+    return redact_credentials(obj)
+
+
+def _sanitized_reason(exc) -> str:
+    """错误原因文本统一脱敏（R3 §2：异常/服务端回显不得携带敏感值）。"""
+    from ..security_utils import sanitize_text
+    return sanitize_text(exc)
+
+
+def _business_now_str() -> str:
+    """当前业务时间存储字符串（R3 §3：固定 Asia/Shanghai，不依赖系统时区）。"""
+    from ..time_utils import business_now_str
+    return business_now_str()
 
 
 class SyncService:
@@ -139,8 +149,12 @@ class SyncService:
 
         TP-API-001-R2 P1：改为**全递归**过滤（redact_sensitive）——顶层、
         嵌套字典、字典中的数组、数组中的字典全覆盖（任务书 §六）；
-        R1 只过滤顶层与 raw 一层，嵌套凭据会随快照落库，本轮修复。"""
-        cleaned = redact_sensitive(item)
+        R1 只过滤顶层与 raw 一层，嵌套凭据会随快照落库，本轮修复。
+        TP-API-001-R3 P0：兜底升级为 sanitize_payload——凭据＋个人敏感
+        字段（联系人/手机/邮箱/证件/地址/IP/微信标识）全递归剔除，
+        未知超长/超深结构最小化保存（任务书 §2）。"""
+        from ..security_utils import sanitize_payload
+        cleaned = sanitize_payload(item)
         try:
             return json.dumps(cleaned, ensure_ascii=False, default=str), "已移除凭据类字段（api_key/token 等，递归过滤）"
         except (TypeError, ValueError):
@@ -218,7 +232,7 @@ class SyncService:
                              "external_created_at": str(item.get("created_at", "") or "") or existing.get("external_created_at"),
                              "external_updated_at": new_updated,
                              "raw_json": raw_json, "redact_note": redact_note,
-                             "synced_at": datetime.now().strftime(SCHEDULED_AT_FORMAT)})
+                             "synced_at": _business_now_str()})
                 self.repo.upsert_external_meta(meta)
             except Exception as e:
                 logger.error("内容变更后快照刷新失败（任务 %s 已更新，不影响同步）：%s", existing["id"], e)
@@ -342,7 +356,7 @@ class SyncService:
                         external_status=external_status, status=local_status,
                         external_created_at=str(item.get("created_at", "") or "") or None,
                         external_updated_at=str(item.get("updated_at", "") or "") or None,
-                        synced_at=datetime.now().strftime(SCHEDULED_AT_FORMAT),
+                        synced_at=_business_now_str(),
                         sync_error=status_note or None)
             if local_status != "pending":
                 # R2：非待执行状态（paused 待处理/completed/cancelled 终态等）
@@ -363,7 +377,8 @@ class SyncService:
                     task.scheduled_at = normalize_scheduled_at(task.scheduled_at)
                 except SyncError as e:
                     failed += 1
-                    errors.append({"index": index, "external_task_id": external_id, "kind": e.kind.value, "reason": str(e)})
+                    errors.append({"index": index, "external_task_id": external_id,
+                                   "kind": e.kind.value, "reason": _sanitized_reason(e)})
                     continue
             # 0.1.4 P0-03：节点 wxid 严格过滤（在时间格式校验之后，保持既有错误分类顺序）。
             # 未配置/待确认 → 全部拒绝；空/NULL/纯空格 → 拒绝；不匹配 → 拒绝。绝不入库为可执行任务。
@@ -453,7 +468,9 @@ class SyncService:
         try:
             error_text = None
             if result.get("failed"):
-                error_text = "；".join(str(e.get("reason", "")) for e in result.get("errors", [])[:3])
+                from ..security_utils import sanitize_text
+                error_text = sanitize_text("；".join(
+                    str(e.get("reason", "")) for e in result.get("errors", [])[:3]))
             self.api_config.record_sync_result(result, error=error_text)
         except Exception as e:
             logger.error("记录最近同步结果失败（不影响同步本身）：%s", e)
@@ -479,7 +496,7 @@ class SyncService:
             return {"inserted": 0, "skipped": 0, "skipped_wxid_mismatch": 0, "skipped_wxid_empty": 0,
                     "fetched": 0, "failed": 1, "skipped_duplicate": 0, "skipped_format": 0,
                     "skipped_node_change": 0,
-                    "errors": [{"kind": e.kind.value, "reason": str(e)}],
+                    "errors": [{"kind": e.kind.value, "reason": _sanitized_reason(e)}],
                     "simulated": self.adapter.simulated}
         if not isinstance(records, list):
             logger.warning("同步失败：适配器返回数据不是列表")

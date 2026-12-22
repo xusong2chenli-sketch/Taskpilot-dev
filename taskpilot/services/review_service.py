@@ -138,7 +138,8 @@ class ReviewService:
         失联）才放行。检查与核验 UPDATE 同一事务，SQLite 写锁防并发绕过。"""
         auth = SendAuthorizationService(self.repo.db)
         timeout = SettingsService(self.repo).get_claim_timeout()
-        if auth.lease_alive(conn, task_id, datetime.now(), timeout):
+        from ..time_utils import business_now
+        if auth.lease_alive(conn, task_id, business_now().replace(tzinfo=None), timeout):
             raise ValueError(
                 f"任务 {task_id} 的原发送执行者仍存活（租约心跳未失联），"
                 f"不能执行「{action_label}」：执行者可能仍在发送，此时放行可能"
@@ -171,7 +172,9 @@ class ReviewService:
                 finished_at=CURRENT_TIMESTAMP WHERE id=?""",
                      (status, detail, 1 if success else 0, row["id"]))
         timeout = SettingsService(self.repo).get_claim_timeout()
-        cutoff = (datetime.now() - timedelta(seconds=timeout)).strftime("%Y-%m-%dT%H:%M:%S")
+        from ..time_utils import business_now
+        cutoff = (business_now().replace(tzinfo=None)
+                  - timedelta(seconds=timeout)).strftime("%Y-%m-%dT%H:%M:%S")
         conn.execute("""UPDATE send_leases SET released_at=CURRENT_TIMESTAMP,
             release_reason='closed_by_review' WHERE task_id=? AND released_at IS NULL
             AND (heartbeat_at IS NULL OR heartbeat_at < ?)""", (task_id, cutoff))

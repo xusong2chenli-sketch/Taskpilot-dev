@@ -334,7 +334,8 @@ class GroupPage(QWidget):
         for i, one in enumerate(groups):
             cid = str(one.get("chat_id") or "")
             mapped, status = service.resolve_chat_id(cid)
-            values = [cid, one.get("name") or "", one.get("owner_name") or one.get("owner") or "",
+            # R3 §2：群主属个人敏感字段，缓存已剔除，界面统一显示脱敏占位
+            values = [cid, one.get("name") or "", "已脱敏",
                       "" if one.get("total") is None else str(one.get("total")),
                       "、".join(one.get("labels") or []),
                       "已确认映射" if status == "mapped" else "未映射（不自动关联）",

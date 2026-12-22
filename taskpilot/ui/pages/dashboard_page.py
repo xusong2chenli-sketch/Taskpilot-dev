@@ -86,7 +86,8 @@ class DashboardPage(QWidget):
 
     def _refresh_impl(self):
         win = self.win
-        stats = win.repo.dashboard_stats(datetime.now().strftime("%Y-%m-%d"))
+        from ...time_utils import business_now
+        stats = win.repo.dashboard_stats(business_now().strftime("%Y-%m-%d"))  # R3 §3：业务时区
         self.card_all.set_value(stats["all_total"])
         self.card_today.set_value(stats["today_total"])
         self.card_success.set_value(stats["success_total"], color=theme.SUCCESS)

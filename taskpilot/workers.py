@@ -51,7 +51,8 @@ class SchedulerWorker(QObject):
             self.finished.emit(outcomes)
         except Exception as e:  # 后台异常不允许击穿线程；错误经信号回 UI
             logger.exception("后台调度执行异常")
-            self.failed.emit(str(e))
+            from .security_utils import sanitize_text
+            self.failed.emit(sanitize_text(e))  # R3 §2：异常文本统一脱敏
         finally:
             self._busy = False
 
@@ -102,11 +103,13 @@ class SyncWorker(QObject):
                     continue  # 未配置数据源：占位语义，不计为故障
                 except Exception as e:
                     logger.exception("后台同步执行异常（平台 %s，其余平台继续）", name)
-                    platforms[name] = {"error": str(e), "failed": 1}
+                    from .security_utils import sanitize_text
+                    platforms[name] = {"error": sanitize_text(e), "failed": 1}
             self.finished.emit({"multi": True, "platforms": platforms})
         except Exception as e:
             logger.exception("后台同步执行异常")
-            self.failed.emit(str(e))
+            from .security_utils import sanitize_text
+            self.failed.emit(sanitize_text(e))  # R3 §2：异常文本统一脱敏
         finally:
             self._busy = False
 
@@ -153,7 +156,8 @@ class PlatformQueryWorker(QObject):
             self.finished.emit(result if isinstance(result, dict) else {"ok": True})
         except Exception as e:
             logger.exception("后台平台只读查询异常")
-            self.failed.emit(str(e))
+            from .security_utils import sanitize_text
+            self.failed.emit(sanitize_text(e))  # R3 §2：异常文本统一脱敏
         finally:
             self._busy = False
 
