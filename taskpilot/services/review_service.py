@@ -8,6 +8,11 @@
 - 每次核验单事务完成：任务状态 + 执行记录终态 + 发送日志 + review_logs
   （时间/操作/结果/原因/操作者），任一失败整体回滚。
 - 非 needs_review 状态一律拒绝核验操作（条件 UPDATE 防并发覆盖）。
+- TP-015-FIX01 P0-2：人工核验不得绕过仍然有效的执行保护——确认未发送
+  （重新入队）与确认已发送（置终态）都要求该任务无"心跳仍新鲜"的活跃租约
+  （原执行者仍可能运行）。执行者存活时拒绝核验，任务保持 needs_review 与
+  执行保护；只有执行者正常完成、已确认停止或失联（租约已释放/心跳陈旧）
+  后才放行。无法确认旧执行者停止时宁可停留人工核验，不冒险重发。
 
 状态区分（任务书要求）：
 - failed：已确认失败（发送器明确返回失败/守卫拒绝/节点变更清扫），可重试语义保留；
@@ -15,9 +20,12 @@
 - simulated：已确认成功（自动模拟成功或人工确认已发送）。
 """
 import logging
+from datetime import datetime, timedelta
 from typing import Optional
 
 from ..repository import TaskRepository
+from .send_authorization import SendAuthorizationService
+from .settings_service import SettingsService
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +73,7 @@ class ReviewService:
         if not reason:
             raise ValueError("确认已发送必须填写核验原因（将写入核验日志）")
         with self.repo.db.transaction() as c:
+            self._reject_if_executor_alive(c, task_id, "确认已发送")
             cur = c.execute("""UPDATE tasks SET status='simulated', review_reason=NULL,
                     next_retry_at=NULL, claimed_at=NULL, updated_at=CURRENT_TIMESTAMP
                 WHERE id=? AND status='needs_review'""", (task_id,))
@@ -92,6 +101,7 @@ class ReviewService:
         if not reason:
             raise ValueError("确认未发送必须填写核验原因（将写入核验日志）")
         with self.repo.db.transaction() as c:
+            self._reject_if_executor_alive(c, task_id, "确认未发送并重新入队")
             cur = c.execute("""UPDATE tasks SET status='pending', review_reason=NULL,
                     next_retry_at=NULL, claimed_at=NULL, updated_at=CURRENT_TIMESTAMP
                 WHERE id=? AND status='needs_review'""", (task_id,))
@@ -117,14 +127,42 @@ class ReviewService:
         row = conn.execute("SELECT external_task_id FROM tasks WHERE id=?", (task_id,)).fetchone()
         return row["external_task_id"] if row else None
 
-    @staticmethod
-    def _attempt(conn, task_id: int) -> int:
-        row = conn.execute("SELECT retry_count FROM tasks WHERE id=?", (task_id,)).fetchone()
-        return (row["retry_count"] or 0) + 1 if row else 1
+    def _reject_if_executor_alive(self, conn, task_id: int, action_label: str) -> None:
+        """TP-015-FIX01 P0-2：执行者仍可能运行时拒绝核验（不得绕过执行保护）。
+
+        活跃租约心跳仍在认领超时阈值内 = 原发送执行者存活（可能正在长耗时
+        真实发送，随时可能把消息发出去）。此时任何核验放行都可能造成重复
+        发送：确认未发送会重新入队启动新发送；确认已发送会置终态并关闭
+        执行记录。一律拒绝，任务保持 needs_review 与执行保护不变。
+        无活跃租约（正常完成/已确认停止/失联被接管）或心跳陈旧（执行者
+        失联）才放行。检查与核验 UPDATE 同一事务，SQLite 写锁防并发绕过。"""
+        auth = SendAuthorizationService(self.repo.db)
+        timeout = SettingsService(self.repo).get_claim_timeout()
+        if auth.lease_alive(conn, task_id, datetime.now(), timeout):
+            raise ValueError(
+                f"任务 {task_id} 的原发送执行者仍存活（租约心跳未失联），"
+                f"不能执行「{action_label}」：执行者可能仍在发送，此时放行可能"
+                "造成重复发送。任务保持待核验与执行保护；请等待执行者正常完成"
+                "或失联（心跳超过认领超时阈值）后再核验。")
 
     @staticmethod
-    def _close_execution(conn, task_id: int, status: str, detail: str, success: bool) -> Optional[int]:
-        """把该任务最近的 needs_review/在途执行记录置为核验终态，返回执行记录 ID。"""
+    def _attempt(conn, task_id: int) -> int:
+        """核验日志的执行序号：取被关闭执行记录的真实 attempt（TP-015-FIX01）。
+
+        执行序号与 retry_count 解耦（复审 P0-1），核验日志不得再用
+        retry_count+1 伪造序号；无任何执行记录时回退 1。"""
+        row = conn.execute("""SELECT attempt FROM send_executions WHERE task_id=?
+            ORDER BY attempt DESC, id DESC LIMIT 1""", (task_id,)).fetchone()
+        return int(row["attempt"]) if row else 1
+
+    def _close_execution(self, conn, task_id: int, status: str, detail: str,
+                         success: bool) -> Optional[int]:
+        """把该任务最近的 needs_review/在途执行记录置为核验终态，返回执行记录 ID。
+
+        TP-015-FIX01 P0-2：只释放"心跳已失联"的残留租约（执行者崩溃/失联，
+        正常路径恢复扫描已释放，此处兜底）。心跳仍新鲜的租约绝不释放——
+        执行者可能仍在运行，释放保护等于允许重复发送；该租约留给执行者
+        自行 finalize，或心跳失联后由恢复扫描接管。"""
         row = conn.execute("""SELECT id FROM send_executions WHERE task_id=?
             ORDER BY attempt DESC, id DESC LIMIT 1""", (task_id,)).fetchone()
         if row is None:
@@ -132,7 +170,9 @@ class ReviewService:
         conn.execute("""UPDATE send_executions SET status=?, detail=?, simulated=?,
                 finished_at=CURRENT_TIMESTAMP WHERE id=?""",
                      (status, detail, 1 if success else 0, row["id"]))
-        # 防御：核验时仍残留的活跃租约一并释放（正常路径恢复扫描已释放）
+        timeout = SettingsService(self.repo).get_claim_timeout()
+        cutoff = (datetime.now() - timedelta(seconds=timeout)).strftime("%Y-%m-%dT%H:%M:%S")
         conn.execute("""UPDATE send_leases SET released_at=CURRENT_TIMESTAMP,
-            release_reason='closed_by_review' WHERE task_id=? AND released_at IS NULL""", (task_id,))
+            release_reason='closed_by_review' WHERE task_id=? AND released_at IS NULL
+            AND (heartbeat_at IS NULL OR heartbeat_at < ?)""", (task_id, cutoff))
         return int(row["id"])
