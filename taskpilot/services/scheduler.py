@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from ..repository import TaskRepository
 from .account_service import AccountRepository, AccountService
 from .node_service import NodeService
-from .send_authorization import SendAuthorizationService
+from .send_authorization import SendAuthorizationService, REASON_NODE_CHANGE
 from .sender import GuardedSender, MockWeComSender
 from .settings_service import SettingsService
 
@@ -152,6 +152,15 @@ class TaskScheduler:
                 #    授权与节点修改由 SQLite 写锁串行化，竞态窗口消除。
                 ok, reason, grant = self.auth.authorize(task_id, token, row["wxid"])
                 if not ok:
+                    if reason.startswith(REASON_NODE_CHANGE):
+                        # 复审 P0-3：节点修改是正常运维操作，已认领未授权任务
+                        # 安全恢复 pending（不计失败不增重试），修改完成后正常调度；
+                        # wxid 不匹配的任务由 change_node 事务B统一清扫为 failed。
+                        self.repo.release_claim_to_pending(task_id, token, reason)
+                        logger.info("任务 %s 授权被拒（%s），已安全回队等待节点修改完成", task_id, reason)
+                        outcomes.append({"task_id": task_id, "success": False, "detail": reason,
+                                         "simulated": True, "status": "pending"})
+                        continue
                     self.repo.finalize_task(task_id, token, "failed", success=False,
                                             detail=reason, attempt=attempt, last_error=reason)
                     logger.error("任务 %s 发送授权被拒绝：%s", task_id, reason)

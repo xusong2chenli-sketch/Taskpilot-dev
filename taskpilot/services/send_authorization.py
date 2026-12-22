@@ -47,6 +47,10 @@ _TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 # 任务隔离令牌存储键前缀（app_settings）：接管时轮换，fencing 校验用。
 FENCE_KEY_PREFIX = "fence:"
 
+# 节点修改锁拒绝原因前缀（复审 P0-3）：调度器据此把已认领未授权任务
+# 安全恢复为 pending（正常节点修改不应导致任务无故 failed）。
+REASON_NODE_CHANGE = "节点修改进行中"
+
 def _now_str() -> str:
     return datetime.now().strftime(_TIME_FORMAT)
 
@@ -78,7 +82,7 @@ class SendAuthorizationService:
         with self.db.transaction() as c:
             if c.execute("SELECT 1 FROM app_settings WHERE key=?",
                          (NODE_CHANGE_LOCK_KEY,)).fetchone() is not None:
-                return False, "节点修改进行中，禁止启动新的发送（并发协调保护）", None
+                return False, f"{REASON_NODE_CHANGE}，禁止启动新的发送（并发协调保护）", None
             row = c.execute("SELECT value FROM app_settings WHERE key=?",
                             (NODE_CONFIG_KEY,)).fetchone()
             if row is None:

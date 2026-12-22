@@ -158,6 +158,27 @@ class TaskRepository:
                       (task_id, int(success), detail, int(simulated), attempt, execution_id, external_id))
             return True
 
+    def release_claim_to_pending(self, task_id: int, claim_token: str, reason: str) -> bool:
+        """安全回队（复审 P0-3）：已认领但尚未取得发送授权的任务，因节点修改
+        等临时性协调原因被拒绝时，条件恢复为 pending（清认领凭据），等待修改
+        完成后正常调度。不计失败、不增重试次数；写一条说明日志便于追溯。
+        条件 WHERE status='sending' AND claimed_at=凭据：已被接管/已终态的
+        任务不会被误回队。返回是否回队成功。"""
+        with self.db.transaction() as c:
+            cur = c.execute("""UPDATE tasks SET status='pending', claimed_at=NULL,
+                    last_error=?, next_retry_at=NULL, updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND status='sending' AND claimed_at=?""",
+                (reason, task_id, claim_token))
+            if cur.rowcount == 0:
+                return False
+            row = c.execute("SELECT retry_count, external_task_id FROM tasks WHERE id=?",
+                            (task_id,)).fetchone()
+            c.execute("""INSERT INTO send_logs(task_id,success,detail,simulated,attempt,external_task_id)
+                VALUES(?,0,?,1,?,?)""",
+                      (task_id, f"{reason}；任务未发送，已安全回队等待重新调度（不计失败）",
+                       (row["retry_count"] or 0) + 1, row["external_task_id"]))
+            return True
+
     def stale_sending(self, cutoff_str: str) -> list[dict]:
         """找出认领超时（claimed_at 早于 cutoff）的 sending 任务——崩溃/异常退出遗留。"""
         with self.db.transaction() as c:

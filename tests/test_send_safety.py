@@ -378,16 +378,57 @@ class NodeChangeConcurrencyTests(BaseCase):
         self.assertEqual(sender.calls, 0)
 
     def test_new_send_blocked_while_change_lock_held(self):
-        """修改期间禁止启动新发送：锁存在时调度授权被拒，任务明确 failed 终态。"""
+        """修改期间禁止启动新发送（复审 P0-3）：锁存在时授权被拒，已认领任务
+        安全回队 pending（不计失败），修改锁解除后正常执行。"""
         tid = self.make_task()
         self.repo.set_setting(NODE_CHANGE_LOCK_KEY, json.dumps(
             {"started_at": fmt(NOW), "from_wxid": self.NODE_WXID, "to_wxid": "wx_new"}))
         sender = FlakySender(fail_times=0)
         outcomes = TaskScheduler(self.repo, sender=sender).run_due(now=NOW)
         self.assertEqual(sender.calls, 0)  # 发送器零调用
-        self.assertEqual(outcomes[0]["status"], "failed")
-        self.assertIn("节点修改进行中", self.repo.get(tid)["last_error"])
+        self.assertEqual(outcomes[0]["status"], "pending")
+        row = self.repo.get(tid)
+        self.assertEqual(row["status"], "pending")  # 安全回队，不是 failed
+        self.assertEqual(row["retry_count"], 0)  # 不计失败不增重试
+        self.assertIsNone(row["claimed_at"])
+        self.assertIn("节点修改进行中", row["last_error"])
+        self.assertEqual(self.repo.list_executions(tid), [])  # 未产生授权记录
         self.assertEqual(self.repo.active_lease_count(), 0)
+        logs = self.repo.list_send_logs(tid)
+        self.assertEqual(len(logs), 1)
+        self.assertIn("安全回队", logs[0]["detail"])  # 回队可追溯
+        # 修改锁解除（模拟修改完成）后正常调度执行
+        with self.db.transaction() as c:
+            c.execute("DELETE FROM app_settings WHERE key=?", (NODE_CHANGE_LOCK_KEY,))
+        sender2 = FlakySender(fail_times=0)
+        outcomes2 = TaskScheduler(self.repo, sender=sender2).run_due(now=NOW + timedelta(minutes=1))
+        self.assertEqual(outcomes2[0]["status"], "simulated")
+        self.assertEqual(sender2.calls, 1)
+
+    def test_requeued_task_executes_after_real_node_change(self):
+        """真实节点修改流程（复审 P0-3）：修改期间被拒回队的任务，wxid 匹配
+        新节点的修改完成后正常执行；旧节点任务由清扫明确 failed，全程零误发。"""
+        tid = self.make_task(external_task_id="EXT-OLD")  # wxid=当前节点（认领可通过）
+        self.repo.set_setting(NODE_CHANGE_LOCK_KEY, json.dumps(
+            {"started_at": fmt(NOW), "from_wxid": self.NODE_WXID, "to_wxid": "wx_new"}))
+        sender = FlakySender(fail_times=0)
+        sched = TaskScheduler(self.repo, sender=sender)
+        outcomes = sched.run_due(now=NOW)
+        self.assertEqual(sender.calls, 0)  # 修改期间零发送
+        self.assertEqual(outcomes[0]["status"], "pending")  # 安全回队
+        # 完成真实修改（先移除手工锁模拟前一修改结束，change_node 自行加锁）
+        with self.db.transaction() as c:
+            c.execute("DELETE FROM app_settings WHERE key=?", (NODE_CHANGE_LOCK_KEY,))
+        self.node.change_node("wx_new", lease_wait_seconds=0.1)
+        self.assertEqual(self.repo.get(tid)["status"], "failed")  # 旧节点任务明确清扫
+        self.assertIn("不匹配", self.repo.get(tid)["last_error"])
+        # 新节点任务修改完成后正常执行
+        new_task = self.make_task(external_task_id="EXT-NEW", wxid="wx_new")
+        outcomes2 = sched.run_due(now=NOW + timedelta(minutes=1))
+        self.assertEqual(len(outcomes2), 1)
+        self.assertEqual(outcomes2[0]["task_id"], new_task)
+        self.assertEqual(outcomes2[0]["status"], "simulated")
+        self.assertEqual(sender.calls, 1)  # 只发送匹配新节点的任务
 
     def test_concurrent_change_node_only_one_wins(self):
         """两个线程同时修改节点：互斥锁保证只有一个成功，锁最终释放。"""
