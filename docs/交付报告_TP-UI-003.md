@@ -7,7 +7,7 @@
 | 任务书 | docs/development_tasks/TP-UI-003.md（基准 1a169337091c398ada581d8e2672aaa266e63e96） |
 | 分支 | feature/TP-UI-003-workbench-redesign-r2（起点 a13a110，独立开发，未合并 main/develop，未触碰 R3 分支） |
 | 版本 | 0.1.9（config.APP_VERSION） |
-| 最终 Commit / HEAD | （提交后回填） |
+| 最终 Commit / HEAD | 76d926863d855866c85951b0c6db478a84f42b9a（提交链 59a90b3 feat → 9a33e33 test → 76d9268 docs，已推送远程同名分支） |
 | 全量回归 | 621 项全部通过（570 存量＋32 服务专项＋19 UI 专项），最终轮 187.866s，OK，退出码 0 |
 | 专项日志 | docs/test_ui003_ui_tests.log（115 项 OK）；docs/test_ui003_full_regression.log（621 项 OK） |
 | 截图 | docs/ui_screenshots_0.1.9/ 15 张（§6 十二场景全覆盖；不入 Git，随 ZIP 交付，沿用 0.1.8-R3 先例） |
@@ -35,12 +35,16 @@
 - 修复窄窗不可达缺陷（QStackedWidget 最小尺寸传播，3 处布局修改），<1000px 自动标签页抽屉。
 - 旧测试 7 处最小适配均带书面豁免注释，断言意图不变；未删除/放宽任何存量测试。
 
-## 四、ZIP 校验值（交付时实测回填）
+## 四、ZIP 校验值（交付时实测）
 
-- 文件数：（打包后回填）
-- 大小（字节）：（打包后回填）
-- SHA256：（打包后回填）
-- 全新目录解压冒烟：（冒烟后回填）
+- 包名：TaskPilot_开发测试版_0.1.9.zip（顶层目录 TaskPilot_开发测试版_0.1.9/）
+- 文件数：228（含原始日志 6 份、PNG 50 张，其中本次新增截图 15 张）
+- 大小：12,221,892 字节
+- SHA256：78519a6a691df8e9ab3ca707663c54396e29ad1d22d2de63126cbb651e87855f
+- 全新目录解压冒烟（QT_QPA_PLATFORM=windows，独立演示数据目录）：
+  - TITLE=TaskPilot - 开发测试版 0.1.9；PAGES=10；全新库统计全 0（EMPTY_STATS_ALL_ZERO、CARD_TODAY=0）
+  - PLATFORMS=hnwb,sxjob（均如实显示「未配置」）；SMOKE_OK，退出码 0
+- 校验值以交付时实测为准（本报告回填后 ZIP 已重新打包，最终数值见交付消息，避免包内自引用）。
 
 ## 五、状态声明
 
