@@ -198,7 +198,7 @@ class AuthorizationIdempotencyTests(BaseCase):
         tid = self.make_task(external_task_id="EXT-A1")
         token = self.repo.claim_task(tid, fmt(NOW))
         base_version = self.node.get_node()["version"]
-        ok, reason, grant = self.auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, reason, grant = self.auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok, reason)
         self.assertEqual(grant["node_wxid"], self.NODE_WXID)
         self.assertEqual(grant["node_version"], base_version)  # 授权携带当前节点版本快照
@@ -213,9 +213,9 @@ class AuthorizationIdempotencyTests(BaseCase):
         """同一任务同一执行序号重复调度：UNIQUE(task_id,attempt) 拒绝，不产生第二条记录。"""
         tid = self.make_task(external_task_id="EXT-A2")
         token = self.repo.claim_task(tid, fmt(NOW))
-        ok, _, _ = self.auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, _, _ = self.auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok)
-        ok2, reason2, grant2 = self.auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok2, reason2, grant2 = self.auth.authorize(tid, token, self.NODE_WXID)
         self.assertFalse(ok2)
         self.assertIsNone(grant2)
         self.assertIn("幂等", reason2)
@@ -223,13 +223,13 @@ class AuthorizationIdempotencyTests(BaseCase):
         self.assertEqual(self.repo.active_lease_count(), 1)
 
     def test_inflight_unique_rejects_second_execution(self):
-        """在途唯一索引：前一执行未终结时，即使不同 attempt 也不允许第二个在途授权。"""
+        """在途唯一索引：前一执行未终结时，即使新分配的执行序号不同也不允许第二个在途授权。"""
         tid = self.make_task()
         token = self.repo.claim_task(tid, fmt(NOW))
-        ok, _, grant = self.auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, _, grant = self.auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok)
         self.auth.mark_sending(grant["execution_id"])
-        ok2, reason2, _ = self.auth.authorize(tid, token, 2, self.NODE_WXID)
+        ok2, reason2, _ = self.auth.authorize(tid, token, self.NODE_WXID)
         self.assertFalse(ok2)
         self.assertIn("在途", reason2)
         self.assertEqual(len(self.repo.list_executions(tid)), 1)
@@ -239,7 +239,7 @@ class AuthorizationIdempotencyTests(BaseCase):
         token = self.repo.claim_task(tid, fmt(NOW))
         self.repo.set_setting(NODE_CHANGE_LOCK_KEY, json.dumps(
             {"started_at": fmt(NOW), "from_wxid": self.NODE_WXID, "to_wxid": "wx_other"}))
-        ok, reason, grant = self.auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, reason, grant = self.auth.authorize(tid, token, self.NODE_WXID)
         self.assertFalse(ok)
         self.assertIsNone(grant)
         self.assertIn("节点修改进行中", reason)
@@ -250,7 +250,7 @@ class AuthorizationIdempotencyTests(BaseCase):
         tid = self.make_task()
         token = self.repo.claim_task(tid, fmt(NOW))
         for bad in ("wx_other", "", "   "):
-            ok, reason, grant = self.auth.authorize(tid, token, 1, bad)
+            ok, reason, grant = self.auth.authorize(tid, token, bad)
             self.assertFalse(ok)
             self.assertIsNone(grant)
             self.assertTrue(reason)
@@ -261,7 +261,7 @@ class AuthorizationIdempotencyTests(BaseCase):
         repo2 = TaskRepository(db2)
         tid = repo2.create(Task(wxid="wx_x", group_name="群", message="内容", scheduled_at=PAST))
         token = repo2.claim_task(tid, fmt(NOW))
-        ok, reason, grant = SendAuthorizationService(db2).authorize(tid, token, 1, "wx_x")
+        ok, reason, grant = SendAuthorizationService(db2).authorize(tid, token, "wx_x")
         self.assertFalse(ok)
         self.assertIsNone(grant)
         self.assertIn("禁止发送", reason)
@@ -273,16 +273,35 @@ class AuthorizationIdempotencyTests(BaseCase):
         with self.db.transaction() as c:
             c.execute("CREATE TRIGGER fail_exec BEFORE INSERT ON send_executions "
                       "BEGIN SELECT RAISE(ABORT,'注入故障：执行记录写入失败'); END")
-        ok, _, grant = self.auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, _, grant = self.auth.authorize(tid, token, self.NODE_WXID)
         self.assertFalse(ok)
         self.assertIsNone(grant)
         self.assertEqual(self.repo.list_executions(tid), [])
         self.assertEqual(self.repo.active_lease_count(), 0)
         with self.db.transaction() as c:
             c.execute("DROP TRIGGER fail_exec")
-        ok2, _, grant2 = self.auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok2, _, grant2 = self.auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok2)  # 故障排除后正常授权，attempt 未被故障占用
         self.assertEqual(grant2["idempotency_key"], f"task-{tid}#1")
+
+    def test_first_execution_attempt_is_one(self):
+        """首次执行：执行序号从 1 开始，与重试计数解耦（复审 P0-1）。"""
+        tid = self.make_task(external_task_id="EXT-FIRST")
+        token = self.repo.claim_task(tid, fmt(NOW))
+        ok, _, grant = self.auth.authorize(tid, token, self.NODE_WXID)
+        self.assertTrue(ok)
+        self.assertEqual(grant["attempt"], 1)
+        ex = self.repo.latest_execution(tid)
+        self.assertEqual(ex["attempt"], 1)
+        self.assertEqual(ex["idempotency_key"], "EXT-FIRST#1")
+        # retry_count 与执行序号无关：即使重试计数很大，首次授权仍为 1
+        tid2 = self.make_task()
+        with self.db.transaction() as c:
+            c.execute("UPDATE tasks SET retry_count=5 WHERE id=?", (tid2,))
+        token2 = self.repo.claim_task(tid2, fmt(NOW))
+        ok2, _, grant2 = self.auth.authorize(tid2, token2, self.NODE_WXID)
+        self.assertTrue(ok2)
+        self.assertEqual(grant2["attempt"], 1)
 
 
 class NodeChangeConcurrencyTests(BaseCase):
@@ -292,7 +311,7 @@ class NodeChangeConcurrencyTests(BaseCase):
         """认领+授权+置 sending，模拟一个正在实际发送的在途任务。"""
         token = self.repo.claim_task(tid, fmt(NOW))
         auth = SendAuthorizationService(self.db)
-        ok, _, grant = auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, _, grant = auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok)
         auth.mark_sending(grant["execution_id"])
         return token, grant
@@ -463,7 +482,7 @@ class SenderExceptionSafetyTests(BaseCase):
         tid = self.make_task()
         token = self.repo.claim_task(tid, fmt(NOW))
         auth = SendAuthorizationService(self.db)
-        ok, _, grant = auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, _, grant = auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok)
         auth.mark_sending(grant["execution_id"])
         # 模拟接管：凭据变化后旧流程 finalize 失败
@@ -490,7 +509,7 @@ class CrashRecoverySafetyTests(BaseCase):
                       (f"{fmt(claimed_dt)}#{tid}", tid))
         token = f"{fmt(claimed_dt)}#{tid}"
         auth = SendAuthorizationService(self.db)
-        ok, _, grant = auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, _, grant = auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok)
         auth.mark_sending(grant["execution_id"])
         return grant
@@ -554,7 +573,7 @@ class ReviewServiceTests(BaseCase):
     def _make_needs_review(self, tid):
         token = self.repo.claim_task(tid, fmt(NOW))
         auth = SendAuthorizationService(self.db)
-        ok, _, grant = auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, _, grant = auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok)
         auth.mark_sending(grant["execution_id"])
         reason = "执行超时，实际发送结果不确定"
@@ -666,6 +685,53 @@ class ReviewServiceTests(BaseCase):
         self.assertEqual(len(ctx["executions"]), 1)
         self.assertEqual(len(ctx["send_logs"]), 1)
 
+    def test_multi_round_review_requeue_attempt_increments(self):
+        """多轮核验闭环（复审 P0-1）：确认未发送重新入队后可再次授权执行，
+        执行序号独立递增不撞 UNIQUE(task_id,attempt)；确认已发送后终态不重发。"""
+        tid = self.make_task(external_task_id="EXT-MR")
+        sender = FlakySender(fail_times=0)
+        sched = TaskScheduler(self.repo, sender=sender)
+        review = ReviewService(self.repo)
+
+        def to_review(reason):
+            """把最近一次执行转入待核验（模拟超时/异常等结果不确定场景）。"""
+            self.repo.set_status(tid, "needs_review")
+            with self.db.transaction() as c:
+                c.execute("UPDATE tasks SET review_reason=? WHERE id=?", (reason, tid))
+                c.execute("""UPDATE send_executions SET status='needs_review'
+                    WHERE id=(SELECT id FROM send_executions WHERE task_id=?
+                              ORDER BY attempt DESC, id DESC LIMIT 1)""", (tid,))
+
+        # 两轮：正常执行 → 结果不确定转核验 → 确认未发送 → 重新入队再执行。
+        # 旧实现沿用 retry_count+1=1 会撞 UNIQUE(task_id,attempt)，任务永久无法再授权。
+        for round_no in (1, 2):
+            outcomes = sched.run_due(now=NOW + timedelta(minutes=round_no * 10))
+            self.assertEqual(len(outcomes), 1, f"第 {round_no} 轮必须能再次授权执行")
+            self.assertEqual(outcomes[0]["status"], "simulated")
+            ex = self.repo.latest_execution(tid)
+            self.assertEqual(ex["attempt"], round_no)  # 独立递增，不复用旧序号
+            self.assertEqual(ex["idempotency_key"], f"EXT-MR#{round_no}")
+            self.assertEqual(len(self.repo.list_executions(tid)), round_no)
+            to_review(f"第 {round_no} 轮结果不确定，转人工核验")
+            ok = review.confirm_not_sent(tid, f"第 {round_no} 轮已核实未发出")
+            self.assertTrue(ok)
+            self.assertEqual(self.repo.get(tid)["status"], "pending")
+        # 第 3 轮：执行后确认已发送 → 终态，序号 3，之后绝不重发
+        outcomes = sched.run_due(now=NOW + timedelta(minutes=30))
+        self.assertEqual(outcomes[0]["status"], "simulated")
+        ex3 = self.repo.latest_execution(tid)
+        self.assertEqual(ex3["attempt"], 3)
+        to_review("第 3 轮结果不确定")
+        self.assertTrue(review.confirm_sent(tid, "已核实消息发出"))
+        self.assertEqual(self.repo.get(tid)["status"], "simulated")
+        self.assertEqual(self.repo.latest_execution(tid)["status"], "succeeded")
+        self.assertEqual(len(self.repo.list_executions(tid)), 3)
+        self.assertEqual([e["attempt"] for e in self.repo.list_executions(tid)], [1, 2, 3])
+        self.assertEqual(sender.calls, 3)
+        self.assertEqual(len(self.repo.list_review_logs(tid)), 3)  # 两轮确认未发送+一轮确认已发送
+        self.assertEqual(sched.run_due(now=NOW + timedelta(hours=2)), [])
+        self.assertEqual(sender.calls, 3)  # 确认成功后不再重发
+
 
 class ConcurrentSendTests(BaseCase):
     """多线程/多进程并发调度：恰一次发送、执行记录唯一。"""
@@ -749,7 +815,7 @@ class ReviewGuiTests(GuiBase):
     def _make_needs_review(self, tid, reason="执行超时，结果不确定"):
         token = self.repo.claim_task(tid, fmt(NOW))
         auth = SendAuthorizationService(self.db)
-        ok, _, grant = auth.authorize(tid, token, 1, self.NODE_WXID)
+        ok, _, grant = auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok)
         auth.mark_sending(grant["execution_id"])
         self.assertTrue(self.repo.recover_stale_task(

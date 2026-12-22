@@ -137,7 +137,7 @@ class TaskScheduler:
                 # ⑤ 0.1.5 统一发送授权：单事务内检查节点修改锁+节点快照/版本+
                 #    wxid 精确匹配，创建唯一执行记录与租约（幂等防重）。
                 #    授权与节点修改由 SQLite 写锁串行化，竞态窗口消除。
-                ok, reason, grant = self.auth.authorize(task_id, token, attempt, row["wxid"])
+                ok, reason, grant = self.auth.authorize(task_id, token, row["wxid"])
                 if not ok:
                     self.repo.finalize_task(task_id, token, "failed", success=False,
                                             detail=reason, attempt=attempt, last_error=reason)
@@ -156,7 +156,7 @@ class TaskScheduler:
                     reason = f"发送器异常，实际发送结果不确定：{exc}；已转人工核验"
                     logger.exception("任务 %s 发送异常，转人工核验", task_id)
                     self.repo.finalize_task(task_id, token, "needs_review", success=False,
-                                            detail=reason, attempt=attempt, last_error=reason,
+                                            detail=reason, attempt=grant["attempt"], last_error=reason,
                                             execution_id=grant["execution_id"],
                                             execution_status="needs_review",
                                             lease_id=grant["lease_id"], lease_reason="aborted_exception",
@@ -177,7 +177,7 @@ class TaskScheduler:
                     status, last_error, incr = "retry_wait", result.detail, True
                 finalized = self.repo.finalize_task(task_id, token, status, success=result.success,
                                                     detail=detail, simulated=result.simulated,
-                                                    attempt=attempt, next_retry_at=next_at,
+                                                    attempt=grant["attempt"], next_retry_at=next_at,
                                                     last_error=last_error, retry_increment=incr,
                                                     execution_id=grant["execution_id"],
                                                     execution_status=status,
@@ -189,7 +189,7 @@ class TaskScheduler:
                     logger.warning("任务 %s 终态写入失败（已被恢复扫描接管），丢弃本次结果", task_id)
                     continue
                 logger.info("任务 %s 执行完成：status=%s attempt=%s simulated=%s execution=%s",
-                            task_id, status, attempt, result.simulated, grant["execution_id"])
+                            task_id, status, grant["attempt"], result.simulated, grant["execution_id"])
                 outcomes.append({"task_id": task_id, "success": result.success, "detail": detail,
                                  "simulated": result.simulated, "status": status})
             return outcomes

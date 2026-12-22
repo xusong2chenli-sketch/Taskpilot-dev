@@ -7,6 +7,9 @@
   节点修改不可能插入"校验通过→实际发送"之间绕过保护。
 - 幂等：UNIQUE(task_id, attempt) 保证同一任务同一执行序号只产生一次授权；
   部分唯一索引保证同一任务同时至多一个在途执行（authorized/sending）。
+  执行序号在授权事务内按该任务已有执行记录独立递增（MAX(attempt)+1），
+  与重试计数 retry_count 解耦：人工核验确认未发送重新入队后再次授权
+  得到全新执行序号，不会撞唯一约束导致任务无法再次执行（复审 P0-1）。
   idempotency_key = external_task_id + "#" + attempt，供真实发送适配器
   向平台做幂等确认（见 sender.IdempotentSenderAdapter）。
 - 节点修改协调：change_node 先加 node_change_lock（此后授权一律拒绝新发送），
@@ -47,11 +50,14 @@ class SendAuthorizationService:
 
     # ---- 授权 ----
 
-    def authorize(self, task_id: int, claim_token: str, attempt: int,
+    def authorize(self, task_id: int, claim_token: str,
                   wxid: str) -> tuple[bool, str, Optional[dict]]:
         """为已认领任务申请发送授权。返回 (ok, reason, grant)。
 
-        grant = {execution_id, lease_id, node_wxid, node_version, idempotency_key}。
+        grant = {execution_id, lease_id, node_wxid, node_version, idempotency_key, attempt}。
+        执行序号 attempt 由本方法在事务内独立分配（该任务 MAX(attempt)+1），
+        调用方不得外部指定：避免核验重新入队后沿用旧序号撞 UNIQUE(task_id,attempt)
+        导致任务永久无法再次授权（复审 P0-1）。
         单事务完成：修改锁检查→节点快照校验→执行记录 INSERT（唯一约束防重）
         →租约 INSERT。任何一步失败整体回滚，不产生半授权状态。
         """
@@ -79,6 +85,13 @@ class SendAuthorizationService:
             task_row = c.execute("SELECT external_task_id FROM tasks WHERE id=?",
                                  (task_id,)).fetchone()
             external_id = task_row["external_task_id"] if task_row else None
+            # 独立递增执行序号（复审 P0-1）：事务内读取该任务历史最大执行序号+1。
+            # SQLite 写锁使并发授权串行分配；UNIQUE(task_id,attempt) 兜底防重。
+            # 不使用 retry_count+1：核验确认未发送重新入队保留重试计数，
+            # 沿用旧序号会撞唯一约束使任务无法再次授权。
+            attempt = int(c.execute("SELECT COALESCE(MAX(attempt),0)+1 AS next_attempt "
+                                    "FROM send_executions WHERE task_id=?",
+                                    (task_id,)).fetchone()["next_attempt"])
             idem_key = f"{external_id or f'task-{task_id}'}#{attempt}"
             try:
                 cur = c.execute("""INSERT INTO send_executions
@@ -98,7 +111,7 @@ class SendAuthorizationService:
             lease_id = int(cur.lastrowid)
         grant = {"execution_id": execution_id, "lease_id": lease_id,
                  "node_wxid": node["wxid"], "node_version": version,
-                 "idempotency_key": idem_key}
+                 "idempotency_key": idem_key, "attempt": attempt}
         return True, "", grant
 
     def mark_sending(self, execution_id: int) -> None:
