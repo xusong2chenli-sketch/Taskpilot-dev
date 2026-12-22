@@ -131,13 +131,14 @@
 
 ## Git（分支与完整 Commit ID）
 - **当前分支：feature/TP-API-001-mock-platform-api**（基于 feature/TP-UI-002-service-integration HEAD=b250bcf28ac5cc3345300d0b0a16fd178fece5be；main/develop=6a2b38f26af179822875f8852060b91d252512b2 未经审核不动；v0.1.4 标签完好；不强制推送、不合并 PR、不打 Tag）
-- TP-API-001-R1 轮新增提交（按模块，基线 ba0a312760fb302f0a3dd490d376f15fceb27030；完整 ID 提交后回填）：
-  - feat(security): DPAPI 密钥加密存储＋real 模式门控＋只读连接测试（待回填）
-  - feat(api): 真实只读适配器五接口＋错误矩阵＋嵌套 raw 脱敏修复（待回填）
-  - feat(job): 职位标准对象/解析/链接/消息模板＋外部群映射服务（待回填）
-  - feat(ui): R1 UI 增量＋版本 0.1.8-R1（待回填）
-  - test(api): R1 专项 84 项＋3 处书面豁免（待回填）
-  - docs(api): R1 交付文档＋README/CHANGELOG/STATE 升 0.1.8-R1（待回填）
+- TP-API-001-R1 轮新增提交（按模块，基线 ba0a312760fb302f0a3dd490d376f15fceb27030）：
+  - ea97cf71952f5fa1e6a4240a41d03c887d898a30 feat(security): DPAPI密钥加密存储+real模式门控+只读连接测试
+  - 849449d6433ae8ba1904b22f8802ade0cc45275e feat(api): 真实hnwb只读适配器五接口+错误矩阵+嵌套raw凭据脱敏修复
+  - 094a3900038e2e4c2a87a836a32259420fa65650 feat(job): 职位标准对象/ID解析/详情链接/消息模板+外部群chat_id人工映射
+  - a5dc59a062c85644c50863ec92ad7462517425e2 feat(ui): 真实只读模式UI增量+职位消息预览+外部群映射区+版本0.1.8-R1
+  - 3c6dcbab02580016b418a4b3565d6e7cc3b8ae89 test(api): R1专项84项(本地桩只读)+3处旧断言书面豁免
+  - 6b08c29bf9c08009fc379ed68a31ccaf68a24c30 docs(api): TP-API-001-R1交付文档+README/CHANGELOG/STATE升0.1.8-R1
+  - 其后为提交号回填与打包复验补记提交，最终 HEAD 以远程分支 feature/TP-API-001-mock-platform-api 最新提交为准
 - TP-API-001 轮新增提交（按模块）：
   - c201196f26441d3899e964ebc31645cb38d1250d feat(mock-platform): 独立模拟平台HTTP服务（鉴权/分页/增量/CRUD/故障注入/fixtures）
   - e64af3807ba2f0345f95996c2736f7b0d8baab38 feat(sync): HTTP适配器+增量游标+变更检测+内容更新白名单+模拟连接测试

@@ -9,8 +9,8 @@
 | 目标版本 | 0.1.8-R1（APP_VERSION，config.py） |
 | 分支 | feature/TP-API-001-mock-platform-api（原分支增量，未合并 main/develop，未打 Tag，未 force push） |
 | 基线 HEAD | ba0a312760fb302f0a3dd490d376f15fceb27030（TP-API-001 收口） |
-| 本轮提交 | 待回填（分模块提交后补记完整 Commit ID） |
-| 最终 HEAD | 待回填 |
+| 本轮提交 | 六模块提交见 §七（ea97cf7 / 849449d / 094a390 / a5dc59a / 3c6dcbab / 6b08c29，完整 ID 见 §七） |
+| 最终 HEAD | 以远程分支最新提交为准（含提交号回填与打包复验补记提交） |
 | 数据库 | SCHEMA_VERSION=6，**零迁移**（加密 Key/群映射缓存/职位模板均存既有 app_settings JSON 键） |
 | 交付包 | TaskPilot_开发测试版_0.1.8-R1.zip（校验值待打包后回填） |
 
@@ -83,11 +83,11 @@
 
 | 模块 | 提交说明 | Commit ID |
 |---|---|---|
-| feat(security) | DPAPI 密钥加密存储＋real 模式门控＋只读连接测试 | 待回填 |
-| feat(api) | 真实只读适配器五接口＋错误矩阵＋嵌套 raw 脱敏修复 | 待回填 |
-| feat(job) | 职位标准对象/解析/链接/消息模板＋外部群映射服务 | 待回填 |
-| feat(ui) | R1 UI 增量＋版本 0.1.8-R1 | 待回填 |
-| test(api) | R1 专项 84 项＋3 处书面豁免 | 待回填 |
-| docs(api) | R1 交付文档＋README/CHANGELOG/STATE 升 0.1.8-R1 | 待回填 |
+| feat(security) | DPAPI 密钥加密存储＋real 模式门控＋只读连接测试 | ea97cf71952f5fa1e6a4240a41d03c887d898a30 |
+| feat(api) | 真实只读适配器五接口＋错误矩阵＋嵌套 raw 脱敏修复 | 849449d6433ae8ba1904b22f8802ade0cc45275e |
+| feat(job) | 职位标准对象/解析/链接/消息模板＋外部群映射服务 | 094a3900038e2e4c2a87a836a32259420fa65650 |
+| feat(ui) | R1 UI 增量＋版本 0.1.8-R1 | a5dc59a062c85644c50863ec92ad7462517425e2 |
+| test(api) | R1 专项 84 项＋3 处书面豁免 | 3c6dcbab02580016b418a4b3565d6e7cc3b8ae89 |
+| docs(api) | R1 交付文档＋README/CHANGELOG/STATE 升 0.1.8-R1 | 6b08c29bf9c08009fc379ed68a31ccaf68a24c30 |
 
 ZIP SHA256：待回填 ｜ 解压复验：待执行
