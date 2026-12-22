@@ -1,0 +1,131 @@
+test_invalid_mode_rejected (tests.test_real_api_tp001r1.ApiConfigModeTests.test_invalid_mode_rejected) ... ok
+test_key_decrypt_failure_flagged (tests.test_real_api_tp001r1.ApiConfigModeTests.test_key_decrypt_failure_flagged) ... DPAPI 解密失败（可能更换了 Windows 用户或设备）：CryptUnprotectData 调用失败（错误码 87）
+ok
+test_key_encrypted_at_rest_on_windows (tests.test_real_api_tp001r1.ApiConfigModeTests.test_key_encrypted_at_rest_on_windows) ... ok
+test_legacy_test_connection_semantics_kept (tests.test_real_api_tp001r1.ApiConfigModeTests.test_legacy_test_connection_semantics_kept) ... ok
+test_real_connection_auth_failure_no_upgrade (tests.test_real_api_tp001r1.ApiConfigModeTests.test_real_connection_auth_failure_no_upgrade) ... ok
+test_real_connection_probe_upgrades_state (tests.test_real_api_tp001r1.ApiConfigModeTests.test_real_connection_probe_upgrades_state) ... ok
+test_real_connection_unconfigured_no_request (tests.test_real_api_tp001r1.ApiConfigModeTests.test_real_connection_unconfigured_no_request) ... ok
+test_real_mode_requires_config (tests.test_real_api_tp001r1.ApiConfigModeTests.test_real_mode_requires_config) ... ok
+test_bad_json_format (tests.test_real_api_tp001r1.ErrorMatrixTests.test_bad_json_format) ... ok
+test_error_message_no_key_leak (tests.test_real_api_tp001r1.ErrorMatrixTests.test_error_message_no_key_leak) ... ok
+test_http_403_auth (tests.test_real_api_tp001r1.ErrorMatrixTests.test_http_403_auth) ... ok
+test_http_429_rate_limit (tests.test_real_api_tp001r1.ErrorMatrixTests.test_http_429_rate_limit) ... ok
+test_http_500_server (tests.test_real_api_tp001r1.ErrorMatrixTests.test_http_500_server) ... ok
+test_non_object_payload_format (tests.test_real_api_tp001r1.ErrorMatrixTests.test_non_object_payload_format) ... ok
+test_task_detail_missing_id_format (tests.test_real_api_tp001r1.ErrorMatrixTests.test_task_detail_missing_id_format) ... ok
+test_task_not_found_business_error (tests.test_real_api_tp001r1.ErrorMatrixTests.test_task_not_found_business_error) ... ok
+test_timeout_network (tests.test_real_api_tp001r1.ErrorMatrixTests.test_timeout_network) ... ok
+test_unknown_business_code_server (tests.test_real_api_tp001r1.ErrorMatrixTests.test_unknown_business_code_server) ... ok
+test_unreachable_network (tests.test_real_api_tp001r1.ErrorMatrixTests.test_unreachable_network) ... ----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 62960)
+Traceback (most recent call last):
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\http\server.py", line 496, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\http\server.py", line 484, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "D:\TaskPilot\TaskPilot_开发测试版_0.1.4\tests\test_real_api_tp001r1.py", line 165, in do_GET
+    return self._send(500, {"code": 500, "message": "服务内部错误（桩）"})
+           ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\TaskPilot\TaskPilot_开发测试版_0.1.4\tests\test_real_api_tp001r1.py", line 141, in _send
+    self.wfile.write(data)
+    ~~~~~~~~~~~~~~~~^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionAbortedError: [WinError 10053] 你的主机中的软件中止了一个已建立的连接。
+----------------------------------------
+ok
+test_cache_bad_structure_explicit_error (tests.test_real_api_tp001r1.GroupEndpointsTests.test_cache_bad_structure_explicit_error) ... ok
+test_cache_groups_and_labels (tests.test_real_api_tp001r1.GroupEndpointsTests.test_cache_groups_and_labels) ... ok
+test_group_label_list_parse (tests.test_real_api_tp001r1.GroupEndpointsTests.test_group_label_list_parse) ... ok
+test_group_list_parse (tests.test_real_api_tp001r1.GroupEndpointsTests.test_group_list_parse) ... ok
+test_mapping_requires_manual_confirm (tests.test_real_api_tp001r1.GroupEndpointsTests.test_mapping_requires_manual_confirm) ... ok
+test_mapping_validation_and_remove (tests.test_real_api_tp001r1.GroupEndpointsTests.test_mapping_validation_and_remove) ... ok
+test_to_wxids_not_auto_equated_in_sync (tests.test_real_api_tp001r1.GroupEndpointsTests.test_to_wxids_not_auto_equated_in_sync)
+R2 豁免：外部群标识绝不进 group_name（旧断言"线索保留"已废止）。 ... C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 500: 'Internal Server Error'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 403: 'Forbidden'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 429: 'Too Many Requests'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_custom_template_centralized (tests.test_real_api_tp001r1.JobDetailUrlTests.test_custom_template_centralized) ... ok
+test_invalid_job_id_rejected (tests.test_real_api_tp001r1.JobDetailUrlTests.test_invalid_job_id_rejected) ... ok
+test_miniprogram_path_unverified (tests.test_real_api_tp001r1.JobDetailUrlTests.test_miniprogram_path_unverified) ... ok
+test_template_requires_placeholder (tests.test_real_api_tp001r1.JobDetailUrlTests.test_template_requires_placeholder) ... ok
+test_web_url_format (tests.test_real_api_tp001r1.JobDetailUrlTests.test_web_url_format) ... ok
+test_messages_invalid_json_explicit_error (tests.test_real_api_tp001r1.JobIdParseTests.test_messages_invalid_json_explicit_error) ... ok
+test_messages_job_ids_array (tests.test_real_api_tp001r1.JobIdParseTests.test_messages_job_ids_array) ... ok
+test_messages_json_string_nested (tests.test_real_api_tp001r1.JobIdParseTests.test_messages_json_string_nested) ... ok
+test_messages_wrong_type_error (tests.test_real_api_tp001r1.JobIdParseTests.test_messages_wrong_type_error) ... ok
+test_no_job_id_explicit_error_no_guess (tests.test_real_api_tp001r1.JobIdParseTests.test_no_job_id_explicit_error_no_guess) ... ok
+test_top_level_job_ids (tests.test_real_api_tp001r1.JobIdParseTests.test_top_level_job_ids) ... ok
+test_top_level_priority_and_dedup (tests.test_real_api_tp001r1.JobIdParseTests.test_top_level_priority_and_dedup) ... ok
+test_job_api_failure_explicit_error (tests.test_real_api_tp001r1.JobMessageTests.test_job_api_failure_explicit_error) ... ok
+test_job_not_found_explicit_error (tests.test_real_api_tp001r1.JobMessageTests.test_job_not_found_explicit_error) ... ok
+test_map_job_info_redacts_credentials (tests.test_real_api_tp001r1.JobMessageTests.test_map_job_info_redacts_credentials) ... ok
+test_message_job_id_correspondence (tests.test_real_api_tp001r1.JobMessageTests.test_message_job_id_correspondence) ... ok
+test_messages_string_end_to_end (tests.test_real_api_tp001r1.JobMessageTests.test_messages_string_end_to_end) ... ok
+test_missing_fields_marked_not_fabricated (tests.test_real_api_tp001r1.JobMessageTests.test_missing_fields_marked_not_fabricated) ... ok
+test_missing_job_id_refused (tests.test_real_api_tp001r1.JobMessageTests.test_missing_job_id_refused) ... ok
+test_multi_job_all_present (tests.test_real_api_tp001r1.JobMessageTests.test_multi_job_all_present) ... ok
+test_partial_multi_job_failure_rejects_all (tests.test_real_api_tp001r1.JobMessageTests.test_partial_multi_job_failure_rejects_all) ... ok
+test_simulated_source_flagged (tests.test_real_api_tp001r1.JobMessageTests.test_simulated_source_flagged) ... ok
+test_single_job_message (tests.test_real_api_tp001r1.JobMessageTests.test_single_job_message) ... ok
+test_api_key_in_header_not_url (tests.test_real_api_tp001r1.RequestAuthTests.test_api_key_in_header_not_url) ... ok
+test_business_90002_auth (tests.test_real_api_tp001r1.RequestAuthTests.test_business_90002_auth) ... ok
+test_empty_key_adapter_refuses_without_request (tests.test_real_api_tp001r1.RequestAuthTests.test_empty_key_adapter_refuses_without_request) ... ok
+test_empty_key_client_job_info_refuses (tests.test_real_api_tp001r1.RequestAuthTests.test_empty_key_client_job_info_refuses) ... ok
+test_health_check_ok_and_auth_failure (tests.test_real_api_tp001r1.RequestAuthTests.test_health_check_ok_and_auth_failure) ... C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 401: 'Unauthorized'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_readonly_get_only (tests.test_real_api_tp001r1.RequestAuthTests.test_readonly_get_only) ... ok
+test_wrong_key_http_401_auth (tests.test_real_api_tp001r1.RequestAuthTests.test_wrong_key_http_401_auth) ... ok
+test_corrupt_cipher_returns_failure_not_cipher (tests.test_real_api_tp001r1.SecurityStoreTests.test_corrupt_cipher_returns_failure_not_cipher) ... DPAPI 解密失败（可能更换了 Windows 用户或设备）：CryptUnprotectData 调用失败（错误码 87）
+ok
+test_empty_secret (tests.test_real_api_tp001r1.SecurityStoreTests.test_empty_secret) ... ok
+test_plaintext_passthrough (tests.test_real_api_tp001r1.SecurityStoreTests.test_plaintext_passthrough) ... ok
+test_protect_unprotect_roundtrip (tests.test_real_api_tp001r1.SecurityStoreTests.test_protect_unprotect_roundtrip) ... ok
+test_duplicate_dedup (tests.test_real_api_tp001r1.SyncEngineRealTests.test_duplicate_dedup) ... ok
+test_known_status_mapping (tests.test_real_api_tp001r1.SyncEngineRealTests.test_known_status_mapping) ... ok
+test_missing_group_or_message_pending_paused (tests.test_real_api_tp001r1.SyncEngineRealTests.test_missing_group_or_message_pending_paused)
+R2 豁免重写（原 test_missing_group_or_message_format_error）： ... ok
+test_network_failure_keeps_existing_tasks (tests.test_real_api_tp001r1.SyncEngineRealTests.test_network_failure_keeps_existing_tasks) ... 同步失败：kind=network reason=网络错误：[WinError 10061] 由于目标计算机积极拒绝，无法连接。
+ok
+test_raw_redacted_no_credentials (tests.test_real_api_tp001r1.SyncEngineRealTests.test_raw_redacted_no_credentials) ... ok
+test_sync_now_real_inserts_and_stats (tests.test_real_api_tp001r1.SyncEngineRealTests.test_sync_now_real_inserts_and_stats) ... ok
+test_unknown_external_status_paused (tests.test_real_api_tp001r1.SyncEngineRealTests.test_unknown_external_status_paused) ... ok
+test_wxid_empty_and_null_rejected (tests.test_real_api_tp001r1.SyncEngineRealTests.test_wxid_empty_and_null_rejected) ... ok
+test_wxid_mismatch_rejected (tests.test_real_api_tp001r1.SyncEngineRealTests.test_wxid_mismatch_rejected) ... ok
+test_empty_list (tests.test_real_api_tp001r1.TaskListMappingTests.test_empty_list) ... ok
+test_extract_list_payload_conservative (tests.test_real_api_tp001r1.TaskListMappingTests.test_extract_list_payload_conservative) ... ok
+test_incremental_not_claimed (tests.test_real_api_tp001r1.TaskListMappingTests.test_incremental_not_claimed) ... ok
+test_list_parse_and_field_mapping (tests.test_real_api_tp001r1.TaskListMappingTests.test_list_parse_and_field_mapping) ... ok
+test_non_dict_item_not_drop_batch (tests.test_real_api_tp001r1.TaskListMappingTests.test_non_dict_item_not_drop_batch) ... ok
+test_null_wxid_kept_none (tests.test_real_api_tp001r1.TaskListMappingTests.test_null_wxid_kept_none) ... ok
+test_pagination_aggregation (tests.test_real_api_tp001r1.TaskListMappingTests.test_pagination_aggregation) ... ok
+test_simulated_flag_false (tests.test_real_api_tp001r1.TaskListMappingTests.test_simulated_flag_false) ... ok
+test_build_for_task_empty_rejected (tests.test_real_api_tp001r1.TemplateConfigTests.test_build_for_task_empty_rejected) ... ok
+test_build_single_requires_job_id (tests.test_real_api_tp001r1.TemplateConfigTests.test_build_single_requires_job_id) ... ok
+test_configure_and_persist (tests.test_real_api_tp001r1.TemplateConfigTests.test_configure_and_persist) ... ok
+test_default_template (tests.test_real_api_tp001r1.TemplateConfigTests.test_default_template) ... ok
+test_empty_template_rejected (tests.test_real_api_tp001r1.TemplateConfigTests.test_empty_template_rejected) ... ok
+test_job_id_placeholder_supported (tests.test_real_api_tp001r1.TemplateConfigTests.test_job_id_placeholder_supported) ... ok
+test_unknown_placeholder_rejected (tests.test_real_api_tp001r1.TemplateConfigTests.test_unknown_placeholder_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 84 tests in 41.511s
+
+OK

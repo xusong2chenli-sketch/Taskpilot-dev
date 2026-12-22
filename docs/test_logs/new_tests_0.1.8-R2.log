@@ -1,0 +1,152 @@
+test_default_base_url_per_platform (tests.test_real_api_tp001r2.DualPlatformTests.test_default_base_url_per_platform) ... ok
+test_group_mapping_platform_isolation (tests.test_real_api_tp001r2.DualPlatformTests.test_group_mapping_platform_isolation) ... ok
+test_hnwb_connection_independent_of_sxjob (tests.test_real_api_tp001r2.DualPlatformTests.test_hnwb_connection_independent_of_sxjob) ... ok
+test_independent_config_storage_keys (tests.test_real_api_tp001r2.DualPlatformTests.test_independent_config_storage_keys) ... ok
+test_platform_source_recorded (tests.test_real_api_tp001r2.DualPlatformTests.test_platform_source_recorded) ... ok
+test_same_id_cross_platform_not_duplicate (tests.test_real_api_tp001r2.DualPlatformTests.test_same_id_cross_platform_not_duplicate) ... ok
+test_sxjob_connection_independent_of_hnwb (tests.test_real_api_tp001r2.DualPlatformTests.test_sxjob_connection_independent_of_hnwb) ... ok
+test_worker_hnwb_failure_not_affect_sxjob (tests.test_real_api_tp001r2.DualPlatformTests.test_worker_hnwb_failure_not_affect_sxjob) ... 同步失败：kind=network reason=hnwb故障（测试）
+ok
+test_worker_no_extras_legacy_shape (tests.test_real_api_tp001r2.DualPlatformTests.test_worker_no_extras_legacy_shape) ... ok
+test_worker_non_sync_error_isolated (tests.test_real_api_tp001r2.DualPlatformTests.test_worker_non_sync_error_isolated) ... 后台同步执行异常（平台 sxjob，其余平台继续）
+Traceback (most recent call last):
+  File "D:\TaskPilot\TaskPilot_开发测试版_0.1.4\taskpilot\workers.py", line 100, in run_once
+    platforms[name] = svc.sync_now()
+                      ~~~~~~~~~~~~^^
+  File "D:\TaskPilot\TaskPilot_开发测试版_0.1.4\tests\test_real_api_tp001r2.py", line 986, in sync_now
+    raise RuntimeError("boom（测试）")
+RuntimeError: boom（测试）
+ok
+test_worker_sxjob_failure_not_affect_hnwb (tests.test_real_api_tp001r2.DualPlatformTests.test_worker_sxjob_failure_not_affect_hnwb) ... 同步失败：kind=server reason=HTTP 500：服务内部错误（桩）
+C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 500: 'Internal Server Error'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_worker_unconfigured_platform_skipped (tests.test_real_api_tp001r2.DualPlatformTests.test_worker_unconfigured_platform_skipped) ... ok
+test_detail_auth_failure (tests.test_real_api_tp001r2.HnwbChainTests.test_detail_auth_failure) ... 任务 R2-AUTH 详情获取失败（auth）：鉴权失败（测试注入）（不伪造消息，整批继续）
+ok
+test_detail_timeout_network (tests.test_real_api_tp001r2.HnwbChainTests.test_detail_timeout_network) ... 任务 R2-TMO 详情获取失败（network）：网络超时（测试注入）（不伪造消息，整批继续）
+任务 R2-TMO 详情获取失败（network）：网络超时（测试注入）（不伪造消息，整批继续）
+ok
+test_empty_status_paused (tests.test_real_api_tp001r2.HnwbChainTests.test_empty_status_paused) ... ok
+test_empty_to_wxids_paused (tests.test_real_api_tp001r2.HnwbChainTests.test_empty_to_wxids_paused) ... ok
+test_job_api_failure_force_paused (tests.test_real_api_tp001r2.HnwbChainTests.test_job_api_failure_force_paused) ... ok
+test_job_missing_fields_marked (tests.test_real_api_tp001r2.HnwbChainTests.test_job_missing_fields_marked) ... ok
+test_list_no_message_and_per_task_detail_requested (tests.test_real_api_tp001r2.HnwbChainTests.test_list_no_message_and_per_task_detail_requested) ... ok
+test_map_real_status_table (tests.test_real_api_tp001r2.HnwbChainTests.test_map_real_status_table) ... ok
+test_messages_real_sample_job_card (tests.test_real_api_tp001r2.HnwbChainTests.test_messages_real_sample_job_card) ... ok
+test_multi_group_all_mapped_still_paused (tests.test_real_api_tp001r2.HnwbChainTests.test_multi_group_all_mapped_still_paused) ... ok
+test_multi_job_message_all_present (tests.test_real_api_tp001r2.HnwbChainTests.test_multi_job_message_all_present) ... ok
+test_numeric_status_1_2_4_7_engine_paused (tests.test_real_api_tp001r2.HnwbChainTests.test_numeric_status_1_2_4_7_engine_paused) ... ok
+test_parse_to_wxids_comma_dedup (tests.test_real_api_tp001r2.HnwbChainTests.test_parse_to_wxids_comma_dedup) ... ok
+test_push_start_at_timezone_and_delayed_time_not_scheduled (tests.test_real_api_tp001r2.HnwbChainTests.test_push_start_at_timezone_and_delayed_time_not_scheduled) ... ok
+test_raw_nested_credentials_redacted_in_snapshot (tests.test_real_api_tp001r2.HnwbChainTests.test_raw_nested_credentials_redacted_in_snapshot) ... ok
+test_single_detail_failure_not_crash_batch (tests.test_real_api_tp001r2.HnwbChainTests.test_single_detail_failure_not_crash_batch) ... 任务 R2-BAD 详情获取失败（server）：平台业务错误（code=40401）：任务不存在（桩）（不伪造消息，整批继续）
+任务 R2-BAD 详情获取失败（server）：平台业务错误（code=40401）：任务不存在（桩）（不伪造消息，整批继续）
+ok
+test_single_group_unmapped_paused (tests.test_real_api_tp001r2.HnwbChainTests.test_single_group_unmapped_paused) ... ok
+test_status_3_engine_paused_not_resend (tests.test_real_api_tp001r2.HnwbChainTests.test_status_3_engine_paused_not_resend) ... ok
+test_status_string_3_same_as_int (tests.test_real_api_tp001r2.HnwbChainTests.test_status_string_3_same_as_int) ... ok
+test_terminal_status_not_overridden_by_force_paused (tests.test_real_api_tp001r2.HnwbChainTests.test_terminal_status_not_overridden_by_force_paused) ... ok
+test_type1_single_mapped_group_pending (tests.test_real_api_tp001r2.HnwbChainTests.test_type1_single_mapped_group_pending) ... ok
+test_type2_customer_task_unsupported_no_detail (tests.test_real_api_tp001r2.HnwbChainTests.test_type2_customer_task_unsupported_no_detail) ... ok
+test_unknown_numeric_status_paused (tests.test_real_api_tp001r2.HnwbChainTests.test_unknown_numeric_status_paused) ... ok
+test_unknown_task_type_paused (tests.test_real_api_tp001r2.HnwbChainTests.test_unknown_task_type_paused) ... ok
+test_case_insensitive (tests.test_real_api_tp001r2.RedactionTests.test_case_insensitive) ... ok
+test_input_not_mutated (tests.test_real_api_tp001r2.RedactionTests.test_input_not_mutated) ... ok
+test_list_of_dicts (tests.test_real_api_tp001r2.RedactionTests.test_list_of_dicts) ... ok
+test_nested_dict (tests.test_real_api_tp001r2.RedactionTests.test_nested_dict) ... ok
+test_scalar_passthrough (tests.test_real_api_tp001r2.RedactionTests.test_scalar_passthrough) ... ok
+test_tuple_recursed (tests.test_real_api_tp001r2.RedactionTests.test_tuple_recursed) ... ok
+test_empty_key_save_allowed (tests.test_real_api_tp001r2.SecurityFailClosedTests.test_empty_key_save_allowed) ... ok
+test_existing_config_preserved_on_reject (tests.test_real_api_tp001r2.SecurityFailClosedTests.test_existing_config_preserved_on_reject) ... 当前系统无 DPAPI，无法解密已加密密钥（须重新填写）
+ok
+test_legacy_plaintext_readable (tests.test_real_api_tp001r2.SecurityFailClosedTests.test_legacy_plaintext_readable) ... ok
+test_legacy_plaintext_upgraded_on_save (tests.test_real_api_tp001r2.SecurityFailClosedTests.test_legacy_plaintext_upgraded_on_save) ... ok
+test_protect_raises_when_dpapi_unavailable (tests.test_real_api_tp001r2.SecurityFailClosedTests.test_protect_raises_when_dpapi_unavailable) ... ok
+test_save_hnwb_rejected_no_plaintext_fallback (tests.test_real_api_tp001r2.SecurityFailClosedTests.test_save_hnwb_rejected_no_plaintext_fallback) ... ok
+test_save_sxjob_rejected_no_plaintext_fallback (tests.test_real_api_tp001r2.SecurityFailClosedTests.test_save_sxjob_rejected_no_plaintext_fallback) ... ok
+test_api_key_in_header_not_url (tests.test_real_api_tp001r2.SxjobClientTests.test_api_key_in_header_not_url) ... ok
+test_bad_json_format (tests.test_real_api_tp001r2.SxjobClientTests.test_bad_json_format) ... ok
+test_business_90002_auth (tests.test_real_api_tp001r2.SxjobClientTests.test_business_90002_auth) ... ok
+test_empty_key_refuses_without_request (tests.test_real_api_tp001r2.SxjobClientTests.test_empty_key_refuses_without_request) ... ok
+test_error_message_no_key_leak (tests.test_real_api_tp001r2.SxjobClientTests.test_error_message_no_key_leak) ... ok
+test_health_check_auth_failure (tests.test_real_api_tp001r2.SxjobClientTests.test_health_check_auth_failure) ... C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 422: 'Unprocessable Content'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_health_check_ok (tests.test_real_api_tp001r2.SxjobClientTests.test_health_check_ok) ... ok
+test_http_401_auth (tests.test_real_api_tp001r2.SxjobClientTests.test_http_401_auth) ... ok
+test_http_403_auth (tests.test_real_api_tp001r2.SxjobClientTests.test_http_403_auth) ... ok
+test_http_422_code_90006_auth (tests.test_real_api_tp001r2.SxjobClientTests.test_http_422_code_90006_auth) ... ok
+test_http_429_rate_limit (tests.test_real_api_tp001r2.SxjobClientTests.test_http_429_rate_limit) ... ok
+test_http_500_server (tests.test_real_api_tp001r2.SxjobClientTests.test_http_500_server) ... ok
+test_non_object_payload_format (tests.test_real_api_tp001r2.SxjobClientTests.test_non_object_payload_format) ... ok
+test_readonly_get_only (tests.test_real_api_tp001r2.SxjobClientTests.test_readonly_get_only) ... ok
+test_timeout_network (tests.test_real_api_tp001r2.SxjobClientTests.test_timeout_network) ... ok
+test_unknown_business_code_server (tests.test_real_api_tp001r2.SxjobClientTests.test_unknown_business_code_server) ... ok
+test_unreachable_network (tests.test_real_api_tp001r2.SxjobClientTests.test_unreachable_network) ... ----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 62858)
+Traceback (most recent call last):
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+    ~~~~~~~~~~~^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\http\server.py", line 496, in handle
+    self.handle_one_request()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\http\server.py", line 484, in handle_one_request
+    method()
+    ~~~~~~^^
+  File "D:\TaskPilot\TaskPilot_开发测试版_0.1.4\tests\test_real_api_tp001r2.py", line 147, in do_GET
+    return self._send(500, {"code": 500, "message": "服务内部错误（桩）"})
+           ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\TaskPilot\TaskPilot_开发测试版_0.1.4\tests\test_real_api_tp001r2.py", line 121, in _send
+    self.wfile.write(data)
+    ~~~~~~~~~~~~~~~~^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+    ~~~~~~~~~~~~~~~~~~^^^
+ConnectionAbortedError: [WinError 10053] 你的主机中的软件中止了一个已建立的连接。
+----------------------------------------
+ok
+test_wrong_key_422_90006_auth (tests.test_real_api_tp001r2.SxjobClientTests.test_wrong_key_422_90006_auth) ... ok
+test_data_list_missing_format (tests.test_real_api_tp001r2.SxjobListMappingTests.test_data_list_missing_format) ... ok
+test_empty_list (tests.test_real_api_tp001r2.SxjobListMappingTests.test_empty_list) ... ok
+test_field_mapping_and_passthrough (tests.test_real_api_tp001r2.SxjobListMappingTests.test_field_mapping_and_passthrough) ... ok
+test_incremental_not_claimed (tests.test_real_api_tp001r2.SxjobListMappingTests.test_incremental_not_claimed) ... ok
+test_map_sxjob_job_standard_object (tests.test_real_api_tp001r2.SxjobListMappingTests.test_map_sxjob_job_standard_object) ... ok
+test_message_contains_real_short_link (tests.test_real_api_tp001r2.SxjobListMappingTests.test_message_contains_real_short_link) ... ok
+test_missing_id_explicit_error (tests.test_real_api_tp001r2.SxjobListMappingTests.test_missing_id_explicit_error) ... ok
+test_missing_short_link_explicit_error_message_still_built (tests.test_real_api_tp001r2.SxjobListMappingTests.test_missing_short_link_explicit_error_message_still_built) ... ok
+test_nested_credentials_redacted (tests.test_real_api_tp001r2.SxjobListMappingTests.test_nested_credentials_redacted) ... ok
+test_non_dict_item_not_drop_batch (tests.test_real_api_tp001r2.SxjobListMappingTests.test_non_dict_item_not_drop_batch) ... ok
+test_personal_sensitive_stripped (tests.test_real_api_tp001r2.SxjobListMappingTests.test_personal_sensitive_stripped) ... ok
+test_strip_personal_fields_returns_new_structure (tests.test_real_api_tp001r2.SxjobListMappingTests.test_strip_personal_fields_returns_new_structure) ... ok
+test_total_driven_pagination (tests.test_real_api_tp001r2.SxjobListMappingTests.test_total_driven_pagination) ... ok
+test_wxid_local_node_attribution (tests.test_real_api_tp001r2.SxjobListMappingTests.test_wxid_local_node_attribution) ... ok
+test_wxid_none_when_node_unconfigured (tests.test_real_api_tp001r2.SxjobListMappingTests.test_wxid_none_when_node_unconfigured) ... ok
+test_duplicate_dedup_within_platform (tests.test_real_api_tp001r2.SxjobSyncEngineTests.test_duplicate_dedup_within_platform) ... ok
+test_node_unconfigured_rejected (tests.test_real_api_tp001r2.SxjobSyncEngineTests.test_node_unconfigured_rejected) ... ok
+test_raw_snapshot_no_sensitive (tests.test_real_api_tp001r2.SxjobSyncEngineTests.test_raw_snapshot_no_sensitive) ... ok
+test_record_sync_result_lands_sxjob_key (tests.test_real_api_tp001r2.SxjobSyncEngineTests.test_record_sync_result_lands_sxjob_key) ... ok
+test_simulated_flag_false (tests.test_real_api_tp001r2.SxjobSyncEngineTests.test_simulated_flag_false) ... ok
+test_sync_inserts_paused_pending_manual_config (tests.test_real_api_tp001r2.SxjobSyncEngineTests.test_sync_inserts_paused_pending_manual_config) ... ok
+test_group_page_platform_switch_and_sxjob_no_group_api (tests.test_real_api_tp001r2.UiDualPlatformTests.test_group_page_platform_switch_and_sxjob_no_group_api) ... C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 401: 'Unauthorized'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 403: 'Forbidden'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\tempfile.py:484: ResourceWarning: Implicitly cleaning up <HTTPError 429: 'Too Many Requests'>
+  _warnings.warn(self.warn_message, ResourceWarning)
+ok
+test_multi_sync_table_platform_column (tests.test_real_api_tp001r2.UiDualPlatformTests.test_multi_sync_table_platform_column) ... ok
+test_sync_page_platform_switch (tests.test_real_api_tp001r2.UiDualPlatformTests.test_sync_page_platform_switch) ... ok
+test_window_assembles_per_platform_adapters (tests.test_real_api_tp001r2.UiDualPlatformTests.test_window_assembles_per_platform_adapters) ... ok
+
+----------------------------------------------------------------------
+Ran 92 tests in 51.148s
+
+OK

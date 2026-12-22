@@ -1,0 +1,13 @@
+SHOT 01_同步页_hnwb真实只读配置.png ok=True
+SHOT 02_同步页_sxjob只读配置.png ok=True
+SHOT 03_群配置_hnwb外部群映射.png ok=True
+SHOT 04_群配置_sxjob平台.png ok=True
+同步失败：kind=server reason=HTTP 422：密钥验证失败
+SHOT 05_手动同步_分平台结果弹框.png ok=True
+SHOT 06_同步页_sxjob同步结果与错误.png ok=True
+SHOT 07_任务管理_平台来源列.png ok=True
+SHOT 08_任务详情_sxjob职位任务.png ok=True
+SHOT 09_sxjob职位消息预览.png ok=True
+SHOT 10_工作台.png ok=True
+SHOTS_TOTAL=10 FAILED=[]
+SMOKE_OK
