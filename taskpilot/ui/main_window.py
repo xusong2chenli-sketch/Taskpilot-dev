@@ -1,0 +1,495 @@
+from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
+    QTableWidget,QTableWidgetItem,QMessageBox,QDialog,QFormLayout,QLineEdit,QTextEdit,QDateTimeEdit,
+    QComboBox,QSpinBox)
+from PySide6.QtCore import QDateTime,QTimer,Signal
+from ..config import APP_VERSION
+from ..models import Task
+from ..services.task_service import TaskService
+from ..services.scheduler import TaskScheduler
+from ..services.sync_service import SyncService,MockTaskAdapter
+from ..services.settings_service import SettingsService,MIN_SYNC_INTERVAL,MAX_SYNC_INTERVAL
+from ..services.account_service import AccountService,AccountRepository
+from ..services.node_service import NodeService
+from ..workers import SchedulerWorker,SyncWorker,BackgroundRunner
+
+# 状态中文显示映射（0.1.2 新增 sending/retry_wait，见状态机说明）
+STATUS_LABELS={"pending":"待发送","sending":"发送中","retry_wait":"等待重试",
+               "simulated":"已模拟发送","failed":"失败"}
+
+def status_label(status:str)->str:
+    return STATUS_LABELS.get(status,status)
+
+class TaskDialog(QDialog):
+    def __init__(self, parent=None, row=None):
+        super().__init__(parent); self.setWindowTitle("任务信息"); self.resize(480,360)
+        # 编辑时保留原任务的状态/来源/外部 ID/主键，避免编辑把已处理任务重置为 pending 导致重复发送
+        self._original = dict(row) if row else None
+        form=QFormLayout(self)
+        self.wxid=QLineEdit(); self.group=QLineEdit(); self.message=QTextEdit(); self.when=QDateTimeEdit(QDateTime.currentDateTime())
+        self.when.setCalendarPopup(True); self.when.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        form.addRow("企微账号标识 wxid",self.wxid); form.addRow("群名称",self.group); form.addRow("消息内容",self.message); form.addRow("计划时间",self.when)
+        buttons=QHBoxLayout(); ok=QPushButton("保存"); cancel=QPushButton("取消"); buttons.addWidget(ok); buttons.addWidget(cancel); form.addRow(buttons)
+        ok.clicked.connect(self.accept); cancel.clicked.connect(self.reject)
+        if row:
+            self.wxid.setText(row["wxid"]); self.group.setText(row["group_name"]); self.message.setPlainText(row["message"])
+            dt=QDateTime.fromString(row["scheduled_at"],"yyyy-MM-ddTHH:mm:ss")
+            if dt.isValid(): self.when.setDateTime(dt)
+    def task(self):
+        task = Task(wxid=self.wxid.text().strip(),group_name=self.group.text().strip(),message=self.message.toPlainText().strip(),scheduled_at=self.when.dateTime().toString("yyyy-MM-ddTHH:mm:ss"))
+        if self._original:
+            task.id = self._original.get("id")
+            task.status = self._original.get("status", "pending")
+            task.source = self._original.get("source", "manual")
+            task.external_task_id = self._original.get("external_task_id")
+        return task
+
+class NodeEditDialog(QDialog):
+    """配置/修改唯一节点 wxid 信息（0.1.4 单节点规则，无第二个节点入口）。"""
+    def __init__(self,parent=None,node=None):
+        super().__init__(parent); self.setWindowTitle("节点 wxid 配置"); self.resize(420,240)
+        form=QFormLayout(self)
+        self.wxid=QLineEdit(); self.name=QLineEdit(); self.note=QLineEdit()
+        form.addRow("节点标识 wxid（必填）",self.wxid); form.addRow("节点名称",self.name)
+        form.addRow("备注",self.note)
+        hint=QLabel("一台电脑只允许配置一个节点 wxid；任务 wxid 必须与其完全一致才会被接收和执行。\n"
+                    "wxid 将去除首尾空格后按字符串精确匹配（区分大小写）。")
+        hint.setStyleSheet("color:#555;padding:6px"); form.addRow(hint)
+        buttons=QHBoxLayout(); ok=QPushButton("保存"); cancel=QPushButton("取消"); buttons.addWidget(ok); buttons.addWidget(cancel); form.addRow(buttons)
+        ok.clicked.connect(self.accept); cancel.clicked.connect(self.reject)
+        if node:
+            self.wxid.setText(node.get("wxid") or ""); self.name.setText(node.get("display_name") or "")
+            self.note.setText(node.get("note") or "")
+    def values(self):
+        return dict(wxid=self.wxid.text().strip(),display_name=self.name.text().strip(),
+                    note=self.note.text().strip())
+
+class NodeConfigDialog(QDialog):
+    """单节点 wxid 配置界面（0.1.4 P0-07）。
+
+    - 显示当前节点 wxid / 配置状态 / 配置时间 / 节点说明；
+    - 未配置：明显提示 + 首次配置入口；待确认：历史账号单选确认（不擅选不删除）；
+    - 已配置：仅"修改节点配置"（二次确认）与"修改节点信息"，无新增第二个节点入口；
+    - 历史账号档案只读展示（含启用/停用状态），当前节点不可停用；
+    - 修改节点后由服务层自动重新校验未完成任务（不匹配停止执行，历史不删除）。
+    """
+    STATE_LABELS={"unconfigured":"未配置","configured":"已配置","pending_confirm":"待确认（存在多个历史账号）"}
+
+    def __init__(self,parent,node_service:NodeService):
+        super().__init__(parent); self.node=node_service
+        self.setWindowTitle("节点 wxid 配置"); self.resize(760,520)
+        layout=QVBoxLayout(self)
+        hint=QLabel("单机单节点规则：一台电脑只允许配置一个节点 wxid，只接收并执行与本机节点 wxid 完全匹配的任务。"
+                    "本界面不代表已实现真实企业微信账号切换。")
+        hint.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:8px"); layout.addWidget(hint)
+        # 当前节点信息卡
+        self.info=QLabel(); self.info.setStyleSheet("color:#174a78;background:#e8f1fb;padding:10px;font-size:14px")
+        layout.addWidget(self.info)
+        # 待确认：历史账号单选列表（仅在 pending_confirm 状态显示）
+        self.pending_label=QLabel("检测到多个历史账号：请明确选择唯一节点 wxid（其余账号将停用保留，不会删除）。选择前任务执行保持暂停。")
+        self.pending_label.setStyleSheet("color:#a03030;padding:4px"); layout.addWidget(self.pending_label)
+        self.pending_table=QTableWidget(0,4)
+        self.pending_table.setHorizontalHeaderLabels(["ID","wxid","显示名称","备注"])
+        self.pending_table.setSelectionBehavior(QTableWidget.SelectRows); self.pending_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        layout.addWidget(self.pending_table)
+        # 历史账号档案（只读展示，保留 0.1.3 六列信息与启用/停用状态）
+        layout.addWidget(QLabel("账号档案（历史记录保留，不删除；仅当前节点可执行任务）"))
+        self.table=QTableWidget(0,6)
+        self.table.setHorizontalHeaderLabels(["ID","wxid","显示名称","状态","备注","实例标签"])
+        self.table.setSelectionBehavior(QTableWidget.SelectRows); self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        layout.addWidget(self.table)
+        bar=QHBoxLayout()
+        for label,slot in [("配置节点",self.configure_node),("修改节点配置",self.change_node),
+                           ("修改节点信息",self.edit_info),("确认选定节点",self.confirm_pending),
+                           ("档案启用/停用",self.toggle_enabled),("关闭",self.accept)]:
+            b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        layout.addLayout(bar); self.refresh()
+    def refresh(self):
+        node=self.node.get_node()
+        state=node["state"]
+        if state=="configured":
+            acc=self.node.accounts.repo.find_by_wxid(node["wxid"]) or {}
+            self.info.setText(f"当前节点 wxid：{node['wxid']}\n配置状态：{self.STATE_LABELS[state]}"
+                              f"    配置时间：{node.get('configured_at') or '-'}\n"
+                              f"节点名称：{acc.get('display_name') or '-'}    备注：{acc.get('note') or '-'}")
+        elif state=="pending_confirm":
+            self.info.setText("配置状态：待确认——本机存在多个历史账号，任务执行已暂停。\n请在下方列表中选定唯一节点 wxid 后恢复执行。")
+        else:
+            self.info.setText("配置状态：未配置——请先配置本机唯一节点 wxid。\n未配置节点前，程序不会导入或执行任何任务。")
+        # 待确认列表
+        pending=(state=="pending_confirm")
+        self.pending_label.setVisible(pending); self.pending_table.setVisible(pending)
+        rows=self.node.accounts.list_all()
+        if pending:
+            self.pending_table.setRowCount(len(rows))
+            for i,row in enumerate(rows):
+                for j,key in enumerate(["id","wxid","display_name","note"]):
+                    self.pending_table.setItem(i,j,QTableWidgetItem(str(row[key] if row[key] is not None else "")))
+        # 档案六列（0.1.3 显示修复保留：先按列判断再映射两态）
+        self.table.setRowCount(len(rows))
+        keys=["id","wxid","display_name","enabled","note","instance_tag"]
+        for i,row in enumerate(rows):
+            for j,key in enumerate(keys):
+                text=("启用" if row["enabled"] else "停用") if key=="enabled" else str(row[key] or "")
+                self.table.setItem(i,j,QTableWidgetItem(text))
+    def selected_id(self,table=None):
+        table=table if table is not None else self.table
+        r=table.currentRow()
+        return int(table.item(r,0).text()) if r>=0 and table.item(r,0) else None
+    def configure_node(self):
+        """首次配置（仅未配置状态允许；服务层原子拒绝并发/重复配置）。"""
+        dlg=NodeEditDialog(self)
+        if dlg.exec():
+            try:
+                self.node.configure(**dlg.values()); self.refresh()
+                QMessageBox.information(self,"配置成功","唯一节点 wxid 已配置并持久化保存。")
+            except Exception as e: QMessageBox.warning(self,"无法配置",str(e))
+    def change_node(self):
+        """修改节点 wxid：二次确认后由服务层原子修改并清扫不匹配未完成任务。"""
+        node=self.node.get_node()
+        dlg=NodeEditDialog(self,node)
+        if not dlg.exec(): return
+        values=dlg.values()
+        confirm=QMessageBox.question(self,"确认修改节点",
+            f"确定将本机节点 wxid 修改为「{values['wxid']}」吗？\n\n"
+            "修改后：与新节点不匹配的待执行/等待重试任务将停止执行（置为失败，历史记录保留不删除）；"
+            "发送中的任务遵循原有执行保护，不受强制改写。",
+            QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
+        if confirm!=QMessageBox.Yes: return
+        try:
+            result=self.node.change_node(values["wxid"],display_name=values["display_name"],
+                                         note=values["note"]); self.refresh()
+            QMessageBox.information(self,"节点已修改",
+                f"节点已修改为 {result['node']['wxid']}。\n已重新校验未完成任务：停止执行 {result['swept']} 条不匹配任务（历史记录未删除）。")
+        except Exception as e: QMessageBox.warning(self,"无法修改",str(e))
+    def edit_info(self):
+        """修改当前节点名称/备注（不改 wxid，不绕过单节点限制）。"""
+        node=self.node.get_node()
+        acc=self.node.accounts.repo.find_by_wxid(node.get("wxid") or "") or {}
+        dlg=NodeEditDialog(self,{**node,**acc})
+        if dlg.exec():
+            try:
+                values=dlg.values()
+                self.node.update_node_info(values["display_name"],values["note"]); self.refresh()
+            except Exception as e: QMessageBox.warning(self,"无法保存",str(e))
+    def confirm_pending(self):
+        """待确认状态：用户从历史账号中明确选定唯一节点（不擅选）。"""
+        aid=self.selected_id(self.pending_table)
+        if not aid:
+            QMessageBox.information(self,"请先选择","请在待确认列表中选中一条历史账号，再点击确认选定节点。"); return
+        row=self.node.accounts.repo.get(aid)
+        confirm=QMessageBox.question(self,"确认选定节点",
+            f"确定选定「{row['wxid']}」为本机唯一节点吗？\n其余历史账号将停用保留（不会删除）。",
+            QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
+        if confirm!=QMessageBox.Yes: return
+        try:
+            self.node.confirm_pending(aid); self.refresh()
+            QMessageBox.information(self,"已选定节点","唯一节点已确认，任务执行已恢复。")
+        except Exception as e: QMessageBox.warning(self,"无法确认",str(e))
+    def toggle_enabled(self):
+        """档案启停（单节点约束：当前节点不可停用；待确认期间禁止启停）。"""
+        aid=self.selected_id()
+        if not aid: return
+        row=self.node.accounts.repo.get(aid)
+        try: self.node.set_account_enabled(aid,not row["enabled"]); self.refresh()
+        except Exception as e: QMessageBox.warning(self,"操作失败",str(e))
+
+class SendLogDialog(QDialog):
+    """发送日志查看：全部或选中任务；日志与任务执行记录（attempt 第几次尝试）关联。"""
+    def __init__(self,parent,repo,task_id=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"发送日志{'（任务 '+str(task_id)+'）' if task_id else '（全部任务）'}")
+        self.resize(860,460)
+        layout=QVBoxLayout(self)
+        hint=QLabel("所有日志均为模拟发送记录（未真实发送）。「尝试」为该任务的第几次执行。")
+        hint.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:8px"); layout.addWidget(hint)
+        logs=repo.list_send_logs(task_id)
+        table=QTableWidget(len(logs),6)
+        table.setHorizontalHeaderLabels(["日志ID","任务ID","结果","尝试","详情","时间"])
+        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        for i,log in enumerate(logs):
+            values=[log["id"],log["task_id"],"成功" if log["success"] else "失败",
+                    log["attempt"] if log["attempt"] is not None else "-",log["detail"],log["created_at"]]
+            for j,v in enumerate(values): table.setItem(i,j,QTableWidgetItem(str(v if v is not None else "")))
+        table.resizeColumnsToContents(); layout.addWidget(table)
+        close=QPushButton("关闭"); close.clicked.connect(self.accept); layout.addWidget(close)
+
+class SettingsDialog(QDialog):
+    """同步间隔与失败重试设置（写入 app_settings，立即生效）。"""
+    def __init__(self,parent,settings:SettingsService):
+        super().__init__(parent); self.settings=settings
+        self.setWindowTitle("同步与重试设置"); self.resize(420,220)
+        form=QFormLayout(self)
+        self.interval=QSpinBox(); self.interval.setRange(MIN_SYNC_INTERVAL,MAX_SYNC_INTERVAL)
+        self.interval.setSuffix(" 秒"); self.interval.setValue(settings.get_sync_interval())
+        self.retries=QSpinBox(); self.retries.setRange(0,10); self.retries.setSuffix(" 次")
+        self.retries.setValue(settings.get_max_retries())
+        form.addRow("自动同步间隔",self.interval); form.addRow("失败最大重试次数",self.retries)
+        hint=QLabel("最大重试次数不含第一次执行：设为 n 时总执行次数最多为 1+n。\n重试等待时间按次数线性递增（第 n 次重试等待 n×60 秒）。\n重试次数为 0 表示失败后不重试（仅执行一次）。")
+        hint.setStyleSheet("color:#555;padding:6px"); form.addRow(hint)
+        buttons=QHBoxLayout(); ok=QPushButton("保存"); cancel=QPushButton("取消")
+        buttons.addWidget(ok); buttons.addWidget(cancel); form.addRow(buttons)
+        ok.clicked.connect(self.accept); cancel.clicked.connect(self.reject)
+    def apply(self)->int:
+        interval=self.settings.set_sync_interval(self.interval.value())
+        self.settings.set_max_retries(self.retries.value())
+        return interval
+
+class MainWindow(QMainWindow):
+    # GUI 线程发出的触发信号：跨线程连接到 worker.run_once 时自动使用队列连接
+    trigger_schedule=Signal()
+    trigger_sync=Signal()
+
+    def __init__(self, repo):
+        super().__init__(); self.repo=repo
+        self.settings=SettingsService(repo)
+        self.account_service=AccountService(AccountRepository(repo.db))
+        # 0.1.4：唯一节点服务贯穿任务服务/调度/同步（同一实例，规则一致）
+        self.node_service=NodeService(repo.db,accounts=self.account_service)
+        self.service=TaskService(repo,node_service=self.node_service)
+        self.scheduler=TaskScheduler(repo,account_service=self.account_service,settings=self.settings,
+                                     node_service=self.node_service)
+        # 模拟同步：MockTaskAdapter 仅提供示例数据，不连接任何外部平台
+        self.sync=SyncService(repo, adapter=MockTaskAdapter(), node_service=self.node_service)
+        self._last_sync_summary="尚未同步"; self._last_schedule_summary="尚未运行"
+        self._manual_sync_pending=False
+        self.setWindowTitle(f"TaskPilot - 开发测试版 {APP_VERSION}"); self.resize(1150,700)
+        self.setStyleSheet("QMainWindow{background:#f4f8fc} QPushButton{background:#2878c8;color:white;padding:8px 16px;border:0;border-radius:4px} QTableWidget{background:white}")
+        central=QWidget(); self.setCentralWidget(central); layout=QVBoxLayout(central)
+        title=QLabel("TaskPilot 任务中心"); title.setStyleSheet("font-size:24px;font-weight:bold;color:#174a78;padding:12px")
+        warning=QLabel("开发测试版：企业微信发送与任务同步当前均为模拟功能，不会真实发送消息、不连接外部平台。真实 API 与授权服务尚未接入。")
+        warning.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:10px")
+        layout.addWidget(title); layout.addWidget(warning)
+        bar=QHBoxLayout()
+        for label,slot in [("新增任务",self.add_task),("编辑任务",self.edit_task),("删除任务",self.delete_task),
+                           ("模拟同步",self.manual_sync),("刷新",self.refresh),("节点配置",self.open_node_config),
+                           ("发送日志",self.open_logs),("同步设置",self.open_settings)]:
+            b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        layout.addLayout(bar)
+        # 筛选行：状态下拉 + 群名称搜索 + wxid 搜索
+        filter_bar=QHBoxLayout()
+        filter_bar.addWidget(QLabel("状态筛选"))
+        self.status_filter=QComboBox(); self.status_filter.addItem("全部","")
+        for value,label in STATUS_LABELS.items(): self.status_filter.addItem(label,value)
+        self.status_filter.currentIndexChanged.connect(self.refresh); filter_bar.addWidget(self.status_filter)
+        filter_bar.addWidget(QLabel("群名称"))
+        self.group_search=QLineEdit(); self.group_search.setPlaceholderText("按群名称模糊搜索")
+        self.group_search.textChanged.connect(self.refresh); filter_bar.addWidget(self.group_search)
+        filter_bar.addWidget(QLabel("wxid"))
+        self.wxid_search=QLineEdit(); self.wxid_search.setPlaceholderText("按账号标识模糊搜索")
+        self.wxid_search.textChanged.connect(self.refresh); filter_bar.addWidget(self.wxid_search)
+        layout.addLayout(filter_bar)
+        self.table=QTableWidget(0,8); self.table.setHorizontalHeaderLabels(["ID","账号 wxid","群名称","消息内容","计划时间","状态","重试次数","来源"]); self.table.setSelectionBehavior(QTableWidget.SelectRows); self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        layout.addWidget(self.table)
+        # 同步/调度运行状态提示
+        self.sync_status=QLabel(); self.schedule_status=QLabel()
+        for lab in (self.sync_status,self.schedule_status): lab.setStyleSheet("color:#174a78;padding:2px 12px")
+        layout.addWidget(self.sync_status); layout.addWidget(self.schedule_status)
+        self._update_status_labels(); self._update_node_status()
+        # 0.1.4：启动即检查节点配置，未配置/待确认明显提示（调度入口另有门控双保险）
+        QTimer.singleShot(0,self._check_node_on_startup)
+        # 后台线程：调度与同步各一个常驻 QThread worker，GUI 只发触发信号、经队列信号收结果
+        self.scheduler_worker=SchedulerWorker(self.scheduler)
+        self.sync_worker=SyncWorker(self.sync)
+        self.scheduler_runner=BackgroundRunner(self.scheduler_worker,self)
+        self.sync_runner=BackgroundRunner(self.sync_worker,self)
+        self.trigger_schedule.connect(self.scheduler_worker.run_once)
+        self.trigger_sync.connect(self.sync_worker.run_once)
+        self.scheduler_worker.finished.connect(self.on_schedule_done)
+        self.scheduler_worker.failed.connect(self.on_schedule_error)
+        self.scheduler_worker.skipped.connect(lambda: self._set_schedule_summary("上一轮未结束，本轮跳过"))
+        self.sync_worker.finished.connect(self.on_sync_done)
+        self.sync_worker.failed.connect(self.on_sync_error)
+        self.sync_worker.skipped.connect(lambda: self._set_sync_summary("上一次同步未结束，本次跳过"))
+        # 调度定时器：每 5 秒触发一次后台扫描（GUI 线程仅发信号，不执行耗时逻辑）
+        self.schedule_timer=QTimer(self); self.schedule_timer.setInterval(5000)
+        self.schedule_timer.timeout.connect(self.trigger_schedule.emit); self.schedule_timer.start()
+        # 模拟自动同步定时器：间隔可配置（app_settings，默认 30 秒），数据源为 Mock 适配器
+        self.sync_timer=QTimer(self); self.sync_timer.setInterval(self.settings.get_sync_interval()*1000)
+        self.sync_timer.timeout.connect(self.trigger_sync.emit); self.sync_timer.start()
+        self.refresh()
+
+    # ---- 状态提示 ----
+    def _set_sync_summary(self,text): self._last_sync_summary=text; self._update_status_labels()
+    def _set_schedule_summary(self,text): self._last_schedule_summary=text; self._update_status_labels()
+    def _update_status_labels(self):
+        self.sync_status.setText(f"同步状态：{self._last_sync_summary}（间隔 {self.settings.get_sync_interval()} 秒，模拟数据源）")
+        self.schedule_status.setText(f"调度状态：{self._last_schedule_summary}（每 5 秒后台扫描，模拟发送）")
+    def _update_node_status(self):
+        node=self.node_service.get_node()
+        if node["state"]=="configured" and node["wxid"]:
+            self.statusBar().showMessage(f"本机节点：{node['wxid']}（单机单节点，发送/同步均为模拟）")
+        elif node["state"]=="pending_confirm":
+            self.statusBar().showMessage("节点待确认：存在多个历史账号，任务执行已暂停，请在节点配置中选定唯一节点")
+        else:
+            self.statusBar().showMessage("节点未配置：请先在「节点配置」中设置本机唯一节点 wxid（配置前不执行任务）")
+    def _check_node_on_startup(self):
+        """启动检查：未配置/待确认弹提示引导配置（不阻塞窗口，调度入口已门控）。"""
+        node=self.node_service.get_node()
+        if node["state"]=="configured" and node["wxid"]: return
+        if node["state"]=="pending_confirm":
+            QMessageBox.warning(self,"节点待确认",
+                "检测到本机存在多个历史账号记录。按单机单节点规则，任务执行已暂停。\n"
+                "请打开「节点配置」，从历史账号中明确选定唯一节点 wxid（其余账号停用保留，不会删除）。")
+        else:
+            QMessageBox.information(self,"请先配置节点",
+                "本机尚未配置节点 wxid。按单机单节点规则，配置前不会导入或执行任何任务。\n"
+                "请打开「节点配置」完成本机唯一节点 wxid 的配置。")
+
+    # ---- 后台结果回调（队列信号，运行在 GUI 线程） ----
+    def on_schedule_done(self,outcomes):
+        if outcomes:
+            self.refresh()
+            ok=sum(1 for o in outcomes if o["success"])
+            self._set_schedule_summary(f"[模拟] 本轮处理 {len(outcomes)} 条（成功 {ok}，失败/重试 {len(outcomes)-ok}）")
+            self.statusBar().showMessage(f"[模拟] 本轮处理 {len(outcomes)} 条到期任务")
+        else:
+            self._set_schedule_summary("运行中，本轮无到期任务")
+    def on_schedule_error(self,message):
+        self._set_schedule_summary(f"执行异常：{message}")
+        self.statusBar().showMessage(f"调度异常：{message}")
+    def on_sync_done(self,result):
+        summary=(f"[模拟同步] 新增 {result.get('inserted',0)}，跳过 {result.get('skipped',0)}"
+                 f"（wxid不匹配 {result.get('skipped_wxid_mismatch',0)}，wxid为空 {result.get('skipped_wxid_empty',0)}），"
+                 f"失败 {result.get('failed',0)}")
+        self._set_sync_summary(summary)
+        if result.get("inserted"): self.refresh()
+        self.statusBar().showMessage(summary)
+        if self._manual_sync_pending:
+            self._manual_sync_pending=False
+            QMessageBox.information(self,"模拟同步结果",
+                f"本次为模拟同步（Mock 数据源，未连接外部平台）。\n新增 {result.get('inserted',0)} 条，"
+                f"跳过 {result.get('skipped',0)} 条（其中 wxid 不匹配 {result.get('skipped_wxid_mismatch',0)} 条、"
+                f"wxid 为空 {result.get('skipped_wxid_empty',0)} 条），失败 {result.get('failed',0)} 条。\n"
+                "仅与本机节点 wxid 完全匹配的任务会被导入。")
+    def on_sync_error(self,message):
+        self._set_sync_summary(f"执行异常：{message}")
+        self.statusBar().showMessage(f"同步异常：{message}")
+        if self._manual_sync_pending:
+            self._manual_sync_pending=False
+            QMessageBox.warning(self,"模拟同步失败",message)
+
+    # ---- 界面操作 ----
+    def manual_sync(self):
+        self._manual_sync_pending=True
+        self._set_sync_summary("手动同步进行中…")
+        self.trigger_sync.emit()
+    def open_node_config(self):
+        NodeConfigDialog(self,self.node_service).exec()
+        # 节点可能被配置/修改/确认：刷新状态提示与任务列表（不匹配任务已被服务层清扫）
+        self._update_node_status(); self.refresh()
+    def open_logs(self):
+        SendLogDialog(self,self.repo,self.selected_id()).exec()
+    def open_settings(self):
+        dlg=SettingsDialog(self,self.settings)
+        if dlg.exec():
+            interval=dlg.apply()
+            self.sync_timer.setInterval(interval*1000)
+            self._update_status_labels()
+            self.statusBar().showMessage(f"设置已保存：同步间隔 {interval} 秒")
+    def refresh(self):
+        rows=self.service.search(status=self.status_filter.currentData(),
+                                 group_keyword=self.group_search.text(),
+                                 wxid_keyword=self.wxid_search.text())
+        self.table.setRowCount(len(rows))
+        keys=["id","wxid","group_name","message","scheduled_at","status","retry_count","source"]
+        for i,row in enumerate(rows):
+            for j,key in enumerate(keys):
+                text=status_label(row[key]) if key=="status" else str(row[key] if row[key] is not None else "")
+                self.table.setItem(i,j,QTableWidgetItem(text))
+    def selected_id(self):
+        r=self.table.currentRow()
+        return int(self.table.item(r,0).text()) if r>=0 and self.table.item(r,0) else None
+    def add_task(self):
+        dlg=TaskDialog(self)
+        if dlg.exec():
+            try: self.service.add(dlg.task()); self.refresh()
+            except Exception as e: QMessageBox.warning(self,"无法保存",str(e))
+    def edit_task(self):
+        tid=self.selected_id()
+        if not tid: return
+        row=self.repo.get(tid)
+        if row is None:
+            QMessageBox.warning(self,"无法编辑","任务不存在或已被删除"); self.refresh(); return
+        # 0.1.3：sending（执行中）任务禁止编辑，界面明确提示
+        if row["status"]=="sending":
+            QMessageBox.information(self,"任务正在执行","该任务正在执行中（发送中），暂不能编辑；请等待执行完成后再试。"); return
+        dlg=TaskDialog(self,row)
+        if dlg.exec():
+            # 保存前重读最新行：对话框打开期间任务可能被后台认领/完成，
+            # 以数据库最新 status/source/external_task_id 回填，防止旧状态覆盖竞态
+            latest=self.repo.get(tid)
+            if latest is None:
+                QMessageBox.warning(self,"无法保存","任务已被删除"); self.refresh(); return
+            if latest["status"]=="sending":
+                QMessageBox.information(self,"任务正在执行","该任务已开始执行（发送中），本次编辑未保存。"); self.refresh(); return
+            task=dlg.task(); task.id=tid
+            task.status=latest["status"]; task.source=latest["source"]; task.external_task_id=latest["external_task_id"]
+            try: self.service.update(task); self.refresh()
+            except Exception as e: QMessageBox.warning(self,"无法保存",str(e))
+    def delete_task(self):
+        tid=self.selected_id()
+        if not tid: return
+        row=self.repo.get(tid)
+        if row is None:
+            QMessageBox.warning(self,"无法删除","任务不存在或已被删除"); self.refresh(); return
+        if row["status"]=="sending":
+            QMessageBox.information(self,"任务正在执行","该任务正在执行中（发送中），暂不能删除；请等待执行完成后再试。"); return
+        if QMessageBox.question(self,"确认删除","确定删除选中的任务吗？")==QMessageBox.Yes:
+            try: self.service.delete(tid); self.refresh()
+            except Exception as e: QMessageBox.warning(self,"无法删除",str(e)); self.refresh()
+
+    # ---- 线程生命周期管理（0.1.3）----
+    # 关闭流程：①停两个 QTimer 并断开触发信号（不再产生新同步/调度）；
+    # ②runner.stop() 队列置 worker 停止标志 + quit + 限时 wait，正在执行的任务自然收尾；
+    # ③超时 → event.ignore() 保持窗口存活（QThread 与其父窗口不被销毁），提示用户，
+    #   由收尾定时器再次限时等待，最多重试 3 次；仍不结束则记录错误并保持窗口，
+    #   绝不 terminate、绝不在线程运行时销毁 QThread。
+    SHUTDOWN_WAIT_MS=2000
+    SHUTDOWN_RETRY_LIMIT=3
+    SHUTDOWN_RETRY_INTERVAL_MS=1000
+
+    def _begin_shutdown(self):
+        self._closing=True
+        self.schedule_timer.stop(); self.sync_timer.stop()
+        try:
+            self.schedule_timer.timeout.disconnect(self.trigger_schedule.emit)
+            self.sync_timer.timeout.disconnect(self.trigger_sync.emit)
+        except (RuntimeError,TypeError):
+            pass  # 已断开时忽略
+        self.statusBar().showMessage("正在停止后台任务，请稍候…")
+
+    def _try_shutdown(self)->bool:
+        ok1=self.scheduler_runner.stop(wait_ms=self.SHUTDOWN_WAIT_MS)
+        ok2=self.sync_runner.stop(wait_ms=self.SHUTDOWN_WAIT_MS)
+        return ok1 and ok2
+
+    def _shutdown_retry(self):
+        if self._try_shutdown():
+            self._shutdown_timer.stop()
+            self.close()  # 再次触发 closeEvent，此时线程已结束，正常放行
+            return
+        self._shutdown_retries+=1
+        if self._shutdown_retries>=self.SHUTDOWN_RETRY_LIMIT:
+            self._shutdown_timer.stop()
+            self.statusBar().showMessage("后台任务仍未结束：窗口保持打开以保护执行中的任务，稍后可再次尝试关闭")
+            QMessageBox.warning(self,"后台任务未结束",
+                "后台任务在多次等待后仍未结束。为保护执行中的任务与数据库一致性，窗口保持打开（不会强制终止线程）。\n"
+                "请稍后再次尝试关闭；若长时间无响应，请通过日志排查后台任务。")
+
+    def closeEvent(self,event):
+        """退出处理：先停定时器与触发信号，再限时等待后台线程收尾；超时保持窗口重试，不 terminate。"""
+        if not getattr(self,"_closing",False):
+            self._begin_shutdown()
+            self._shutdown_retries=0
+            self._shutdown_timer=QTimer(self)
+            self._shutdown_timer.setInterval(self.SHUTDOWN_RETRY_INTERVAL_MS)
+            self._shutdown_timer.timeout.connect(self._shutdown_retry)
+        if self._try_shutdown():
+            if hasattr(self,"_shutdown_timer"): self._shutdown_timer.stop()
+            super().closeEvent(event)
+            return
+        # 超时保护：忽略关闭事件，窗口与 QThread 均保持存活，定时重试收尾
+        event.ignore()
+        self.statusBar().showMessage("后台任务尚未结束，正在等待收尾（窗口暂不关闭）…")
+        if not self._shutdown_timer.isActive() and self._shutdown_retries<self.SHUTDOWN_RETRY_LIMIT:
+            self._shutdown_timer.start()

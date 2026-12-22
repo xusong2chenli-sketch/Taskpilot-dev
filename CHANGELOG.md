@@ -1,0 +1,225 @@
+# CHANGELOG
+
+## 0.1.4 开发测试版（2026-12-22）——单机单节点 wxid 规则落地
+
+基线：TaskPilot_开发测试版_0.1.3 完整源码。增量开发，未推倒重写、未换技术栈（Python/PySide6/SQLite）、未删既有功能与历史数据、未改授权规则。**数据库 v2→v3 为纯 DML 迁移（无 DDL）**。145 项测试全部通过（旧 98 项全部保留，其中与新规则根本矛盾的断言按书面豁免改写，详见测试报告豁免表；新增 47 项）。**待 ChatGPT 第四次审核，未认定正式通过版本。**
+
+### 新增（P0）
+- **唯一节点配置服务**（`taskpilot/services/node_service.py` 新建）：NodeService 管理 `app_settings` 单键 `node_config`（JSON：wxid/state/configured_at）；state ∈ unconfigured/configured/pending_confirm；configure 条件 UPDATE 防并发重复配置；change_node 单事务写配置+变更日志并清扫不匹配未完成任务；confirm_pending 同事务选定节点+其余账号停用保留；pending 期间拒绝一切配置写操作；禁止停用当前节点；normalize_wxid 仅 strip 首尾空格，匹配为字符串精确全等。
+- **v3 迁移**（`taskpilot/migrations.py`）：SCHEMA_VERSION=3；`_migrate_2_to_3` 按 wx_accounts 行数三分支（0→未配置；1→自动迁移保留 wxid/名称/备注+日志；多→待确认不擅选不删）；seed_node_config 幂等（键存在不覆盖）；全新空库建表后补播 unconfigured；迁移与变更日志写 `node_change_log`（时间/前后 wxid/操作/结果，无凭据）。**无任何 DDL 变更**。
+- **发送最后守卫**（`taskpilot/services/sender.py`）：GuardedSender(inner, node_service) 包装器，send 前再验节点匹配/非空/已配置，拒绝返回 SendResult(False, "[发送守卫拒绝] …", retryable=False)（不进重试循环）；MockWeComSender 增加 calls 调用记录（供测试断言"未发送"）。
+- `tests/test_node_rule.py`：44 项新增测试——MigrationV3×7（三分支/幂等/空库/回滚注入/历史数据零丢失）、NodeConfig×7（配置/拒绝第二节点/并发配置/持久化重启/变更日志）、SyncFilter×10（T04–T07/NULL/纯空格/大小写/未配置/待确认/并发同步过滤）、TaskServiceGuard×6（T08/T17/手动创建/update）、SchedulerGuard×7（T01/T09–T12/认领后再验/终态不循环）、GuardedSenderTest×3（T18/空 wxid/未配置直调）、NodeChangeSafety×3（T13/清扫不碰 sending/变更日志）、MultiProcessRegression×1（subprocess 认领回归）。
+
+### 修改（P0）
+- `taskpilot/services/sync_service.py`：import_tasks 节点过滤（精确匹配；空/NULL/纯空格拒绝；未配置/待确认拒绝导入可执行任务）；统计恒含 `inserted/skipped/skipped_wxid_mismatch/skipped_wxid_empty` 四键，detailed 另含 failed/errors/simulated；raw_wxid None 归一为 ""；sync_now 失败路径补齐新统计键。
+- `taskpilot/services/task_service.py`：add/update 增加节点 wxid 校验（手动创建同规则；update 的 sending 保护检查仍在前）；构造函数增 node_service 可选参数。
+- `taskpilot/services/scheduler.py`：run_due 入口节点门控（未配置/待确认返回 []）；认领后 send 前 validate_task_wxid 再验，失败 finalize failed 不增重试；**删除空 wxid 兼容放行分支**；默认 sender 组装改 GuardedSender(MockWeComSender(), node)；构造函数增 node_service 可选参数。
+- `taskpilot/services/account_service.py`：match_for_task 空 wxid 由兼容放行改为明确拒绝；"未注册"/"停用"错误文案保留。
+- `taskpilot/ui/main_window.py`：AccountDialog/AccountEditDialog 替换为 NodeEditDialog/NodeConfigDialog（节点信息卡/待确认单选表/档案六列两态/配置/修改二次确认/修改信息/确认选定/档案启停）；MainWindow 统一 node_service 贯穿任务服务/调度/同步；按钮改"节点配置"；状态栏节点三态提示；启动检查未配置/待确认弹提示；同步结果文案含 wxid 不匹配/为空计数；修复 change_node 关键字传参与服务签名不符的缺陷。closeEvent 线程保护未动。
+- `taskpilot/config.py`：APP_VERSION → 0.1.4。
+- **旧测试适配（不删除、不跳过任何测试）**：test_reliability/test_stability/test_core/test_gui 的夹具统一配置节点+任务默认节点 wxid（数据适配，断言保留）；3 处根本矛盾断言改写（空 wxid 放行×2 → 拒绝；多账号界面类 → 单节点界面类）；1 处措辞适配（"未注册"→"不一致"，校验顺序变化）；3 处同步统计精确字典断言补新键。**逐条豁免理由见 `docs/测试报告_0.1.4.md` 与 `docs/文件清单_0.1.4.md`，不伪称旧测试零改动。**
+- `README.md`、`TASKPILOT_PROJECT_STATE.md`：同步更新为 0.1.4。
+- `docs/数据库迁移与状态机说明.md`：文末追加"0.1.4 修订"节（v3 纯 DML 三分支迁移、五层校验链、清扫与 sending 保护）。
+
+### 新增文档
+- `docs/测试报告_0.1.4.md`、`docs/文件清单_0.1.4.md`、`docs/已知问题与下一步建议_0.1.4.md`。
+
+### 删除
+- 无文件删除。`AccountDialog/AccountEditDialog` 两个类被 NodeConfigDialog/NodeEditDialog 替代（多账号管理界面按任务书 P0-07 要求改造为单节点配置界面；wx_accounts 数据层与档案显示能力保留）。
+
+### 数据库说明
+- **无 DDL 变更**；v2→v3 纯 DML：app_settings 写入 `node_config` 与 `node_change_log` 两键。wx_accounts 表原样保留（节点信息载体+历史档案），不删任何行。迁移幂等、失败全回滚（触发器注入测试）；v0/v1 旧库先按原路径升 v2 再升 v3。
+
+### 测试记录（真实执行）
+- 环境：Windows 10（19045），Python 3.14.6，PySide6_Essentials 6.12.1 + shiboken6 6.12.1。
+- 全量：`python -X utf8 -m unittest discover -s tests -v` → **Ran 145 tests in 26.802s OK（145 通过/0 失败/0 错误/0 跳过）**。
+- 编译：`python -m compileall -q taskpilot tests main.py` → 通过。
+- GUI 单跑（offscreen）：Ran 20 tests OK；windows 原生平台冒烟通过（窗口显示/未配置提示/关闭收尾）。
+- ZIP 解压复验：全量 145 项再次通过（见测试报告）。
+- 未验证：人工桌面交互；真实企微发送与真实 API（能力不存在）。
+
+## 0.1.3 开发测试版（2026-12-21）——稳定性修复与界面验收
+
+基线：TaskPilot_开发测试版_0.1.2 完整源码。以修复和完善为主，未推倒重写、未换技术栈（Python/PySide6/SQLite）、未删既有功能、未改授权规则。**本轮无 DDL 变更（沿用 schema v2）**。64 项旧测试原样未改全部通过。**待 ChatGPT 第三次审核，未认定正式通过版本。**
+
+### 修复（P0）
+- **并发导入 UNIQUE 异常**（`taskpilot/repository.py`、`taskpilot/services/sync_service.py`、`taskpilot/services/task_service.py`）：create 改 `INSERT ... ON CONFLICT(external_task_id) DO NOTHING`，冲突 rowcount=0 返回 None（只豁免该唯一约束，NOT NULL 等其他约束错误仍抛出）；sync_service 对 None 计 skipped 并捕获 sqlite3.IntegrityError 兜底计 skipped，导入结果结构不变；task_service.add 对 None 抛明确错误。8 线程并发测试：worker 异常收集传回主线程断言为空、恰 1 新增 7 跳过、库中仅 1 条。
+- **账号表格条件表达式错误**（`taskpilot/ui/main_window.py`）：`("启用" if row["enabled"] else "停用") if key=="enabled" else str(row[key] or "")`（原表达式优先级错误导致非 enabled 列显示异常）。六列（ID/wxid/显示名/状态/备注/实例标签）×启用/停用两态逐单元格 GUI 实测。
+- **后台线程退出机制**（`taskpilot/workers.py`、`taskpilot/ui/main_window.py`）：worker 加 `_stopping` 标志与 `request_stop` 槽（置位后 run_once 直接返回）；BackgroundRunner.stop 先经 QMetaObject.invokeMethod（QueuedConnection）置标志再 quit()+wait()；closeEvent 重写：停全部定时器→置停止标志→quit+wait(2000)；**超时 event.ignore() 保持窗口不销毁 + 明确警告 + 1 秒间隔定时重试收尾（上限 3 次，超限停止重试并保持窗口）**；绝不 terminate、绝不带运行线程销毁 QThread。正常退出/超时保护/重试上限均有测试。方案见 `docs/线程生命周期管理说明_0.1.3.md`。
+- **恢复状态与日志原子化**（`taskpilot/repository.py`、`taskpilot/services/scheduler.py`）：recover_stale_task 加可选参 `log_detail=None`，传入时凭据条件校验 + 状态/重试次数/下次重试时间更新 + 清凭据 + INSERT send_logs（attempt=恢复前 retry_count+1）**同一事务全成全回滚**；scheduler.recover_stale 删除独立 add_send_log 调用改传 log_detail。不传参的旧调用不写日志（0.1.2 兼容，旧测试原样通过）。触发器 RAISE(ABORT) 故障注入测试：状态/凭据/重试全部回滚、零日志，无"状态改了日志缺"。
+
+### 新增（P1 保护与测试）
+- **sending 任务编辑/删除保护**：repository.update/delete 加 `AND status!='sending'` 返回 bool；task_service 对 False 抛中文"任务正在执行中"错误；UI edit_task/delete_task 打开前检查 + 保存前重读最新 DB 行回填 status/source/external_task_id（防对话框期间被认领/完成的状态覆盖竞态）；明确中文提示。数据层 + GUI 测试覆盖。
+- `tests/test_stability.py`：17 项（8 线程并发导入、约束豁免边界、IntegrityError 兜底、恢复故障注入×3、sending 保护×5、subprocess 双进程认领×2、重试参数化 0/1/3 + 末次成功）。
+- `tests/_claim_worker.py`：subprocess 多进程认领辅助脚本（ready 目录同步，两个独立 Python 进程连接同一 SQLite 文件）。
+- `tests/test_gui.py`：17 项 offscreen GUI 测试（账号表格六列两态、账号增改启停、主窗口启动、任务增删改、sending 拦截与竞态回填、搜索筛选、设置保存、手动同步结果、后台调度不冻结、正常/超时/重试上限退出、停止标志拦截）。
+- `docs/测试报告_0.1.3.md`、`docs/文件清单_0.1.3.md`、`docs/线程生命周期管理说明_0.1.3.md`、`docs/已知问题与下一步建议_0.1.3.md`。
+
+### 修改
+- `taskpilot/config.py`：APP_VERSION → 0.1.3。
+- `taskpilot/ui/main_window.py`：SettingsDialog 重试提示改"总执行次数 = 1 + 重试次数（不含首次执行）"，与代码/文档定义一致。
+- `README.md`、`TASKPILOT_PROJECT_STATE.md`、`CHANGELOG.md`：同步更新。
+- `docs/数据库迁移与状态机说明.md`：文末追加"0.1.3 修订"节（恢复原子化、sending 保护、重试语义、无 DDL 变更）。
+
+### 数据库说明
+- **无任何 DDL 变更**，结构版本沿用 2；无新迁移脚本需求。并发去重要用既有 UNIQUE 约束（ON CONFLICT 语法），恢复原子化用既有表同事务写入。v0/v1 旧库迁移行为与 0.1.2 完全一致（旧测试原样通过）。
+
+### 功能真实性清单
+| 功能 | 真实性 |
+|---|---|
+| 并发导入原子去重 | 真实完成（8 线程并发测试，异常传主线程） |
+| 账号表格六列两态显示 | 真实完成（offscreen 逐单元格实测） |
+| 线程退出保护（停止标志/超时/重试收尾） | 真实完成（正常/超时/上限测试 + windows 平台冒烟） |
+| 恢复状态+日志同事务 | 真实完成（故障注入全回滚测试） |
+| sending 编辑/删除保护 | 真实完成（数据层+GUI 测试） |
+| 多进程防重复认领 | 真实完成（subprocess 独立进程实测，零重复日志） |
+| 重试语义（总执行=1+n） | 真实完成（0/1/3 参数化测试） |
+| GUI 界面 | offscreen 17 项测试通过 + windows 平台冒烟通过；**人工桌面交互未验证** |
+| 任务同步 | **模拟**（MockTaskAdapter；真实 API 未接入） |
+| 企业微信发送 | **模拟**（MockWeComSender） |
+| 执行中主动中断 | **未实现**（仅认领超时检测恢复） |
+| 一机一码授权/离线 7 天 | **占位**（本轮未改） |
+| EXE 打包 | 未实现 |
+
+### 测试记录（真实执行）
+- 环境：Windows 10（19045），Python 3.14.6，PySide6_Essentials 6.12.1 + shiboken6 6.12.1（本轮安装，whl sha256 与官方索引一致）。
+- 基线回归（修改前）：`python -X utf8 -m unittest discover -s tests` → Ran 64 tests OK。
+- 编译检查：`python -m compileall -q taskpilot tests main.py` → 通过。
+- 最终全量：`python -X utf8 -m unittest discover -s tests` → **Ran 98 tests in 15.214s OK（98 通过 / 0 失败 / 0 错误 / 0 跳过；含 64 项旧测试原样通过）**。
+- GUI 单独：`QT_QPA_PLATFORM=offscreen python -X utf8 -m unittest discover -s tests -p "test_gui.py" -v` → Ran 17 tests OK。
+- windows 平台冒烟：主窗口显示 True、close() True、两线程 isFinished、退出码 0。
+- 未验证：人工桌面交互（鼠标/真实模态对话框/渲染效果）；真实企微发送与真实 API（不存在该能力）。
+- 完整明细见 `docs/测试报告_0.1.3.md`。
+
+### 变更文件清单
+- 新增：`tests/test_stability.py`、`tests/_claim_worker.py`、`tests/test_gui.py`、`docs/测试报告_0.1.3.md`、`docs/文件清单_0.1.3.md`、`docs/线程生命周期管理说明_0.1.3.md`、`docs/已知问题与下一步建议_0.1.3.md`
+- 修改：`taskpilot/repository.py`、`taskpilot/services/sync_service.py`、`taskpilot/services/task_service.py`、`taskpilot/services/scheduler.py`、`taskpilot/ui/main_window.py`、`taskpilot/workers.py`、`taskpilot/config.py`、`README.md`、`TASKPILOT_PROJECT_STATE.md`、`CHANGELOG.md`、`docs/数据库迁移与状态机说明.md`
+- 删除：无（`tests/test_core.py` 27 项与 `tests/test_reliability.py` 37 项原样保留未改动）
+
+## 0.1.2 开发测试版（2026-12-21）
+
+基线：TaskPilot_开发测试版_0.1.1 完整源码。增量开发，未推倒重写、未换技术栈（Python/PySide6/SQLite）、未删既有功能、未改授权规则。任务书明确授权本轮新增数据库字段与状态值（附迁移方案）。**待 ChatGPT 第二次审核，未认定正式通过版本。**
+
+### 新增
+- `taskpilot/services/account_service.py`：wxid 账号管理（AccountRepository/AccountService：增改/启停/列表/唯一校验；match_for_task 任务匹配——未注册/停用明确报错，空 wxid 兼容放行并标注，绝不静默错配）。
+- `taskpilot/workers.py`：后台执行（SchedulerWorker/SyncWorker + BackgroundRunner；QThread + moveToThread，Signal/Slot 队列通信，busy 防重叠，quit()+wait(2000) 安全停止）。
+- `tests/test_reliability.py`：本轮新增 37 个测试（并发认领、多实例防重、崩溃恢复、状态流转、重试与上限、账号增改/匹配/停用、同步防重、v0/v1 迁移保留、筛选、配置）。
+- `docs/数据库迁移与状态机说明.md`、`docs/测试报告_0.1.2.md`、`docs/文件清单_0.1.2.md`、`docs/已知问题与下一步建议_0.1.2.md`。
+- `TaskRepository` 新增（只增不改）：`claim_task`（原子认领）、`finalize_task`（终态+日志同事务、凭据条件）、`stale_sending`/`recover_stale_task`（超时恢复）、`retry_ready_tasks`、`search_tasks`（状态/群名/wxid 筛选，LIKE 转义）。
+- `SettingsService` 新增：`get/set_max_retries`（默认 3，0–10；**无设置时按 0 兼容旧语义**）、`get_retry_backoff`（默认 60s）、`get_claim_timeout`（默认 300s）、`ensure_app_defaults`（启动写默认，不覆盖用户设置）。
+- `SendResult.retryable: bool = True` 字段（默认值不破坏既有构造）；`WxAccount` 数据类。
+- 界面：账号管理对话框（列表/添加/修改/启停）、状态筛选下拉（中文）、群名称与 wxid 搜索框、发送日志对话框（含 attempt）、同步与重试设置对话框、同步/调度运行状态提示、任务表新增"重试次数"列。
+
+### 修改
+- `taskpilot/migrations.py`：SCHEMA_VERSION → 2；登记 v1→v2 迁移（tasks 增 retry_count/next_retry_at/last_error/claimed_at，send_logs 增 attempt，新表 wx_accounts，新索引 idx_tasks_retry）；**修复 v0 分支 bug**（旧库先置 1 再逐级迁移，原先直接置当前版本会跳过迁移）；迁移逐条 execute（避免 executescript 隐式提交破坏事务）；幂等可重跑。
+- `taskpilot/database.py`：SCHEMA 更新为 v2 全结构；connect 加 timeout=5.0 + PRAGMA busy_timeout=5000（多线程/多实例写锁等待）。
+- `taskpilot/services/scheduler.py`：run_due 重写为状态机流程（恢复扫描→候选扫描→原子认领→账号匹配→模拟发送→终态事务）；新增 recover_stale；构造注入 account_service/settings（默认自动创建，旧签名兼容）；outcomes 增加 status 键（既有键保留）。
+- `taskpilot/services/sender.py`：空群名/消息失败标 retryable=False（不可重试错误）。
+- `taskpilot/services/task_service.py`：新增 search 筛选入口。
+- `taskpilot/ui/main_window.py`：调度与同步改为后台线程执行（QTimer 只发触发信号，结果经队列信号回 GUI）；closeEvent 停定时器→线程 quit+wait；六项界面改进；状态中文映射。
+- `taskpilot/app.py`：启动调用 ensure_app_defaults。
+- `taskpilot/config.py`：APP_VERSION → 0.1.2。
+- README.md / TASKPILOT_PROJECT_STATE.md：同步更新。
+
+### 数据库说明（v1 → v2）
+- tasks 增列：`retry_count INTEGER NOT NULL DEFAULT 0`、`next_retry_at TEXT`、`last_error TEXT`、`claimed_at TEXT`；send_logs 增列：`attempt INTEGER`；新表 `wx_accounts`（wxid UNIQUE NOT NULL、display_name、enabled、note、instance_tag、created_at、updated_at）；新索引 `idx_tasks_retry(status,next_retry_at)`。
+- 全部为增量 DDL（ALTER ADD COLUMN / CREATE TABLE IF NOT EXISTS），不删改既有列与数据；v0/v1 旧库自动逐级迁移，任务/日志/设置原样保留（测试覆盖）；旧 failed 行保持终态不自动重排。
+- 状态值新增 `sending`、`retry_wait`；既有 pending/simulated/failed 语义不变。
+- 详见 `docs/数据库迁移与状态机说明.md`。
+
+### 功能真实性清单
+| 功能 | 真实性 |
+|---|---|
+| 原子认领/多实例防重/终态事务/崩溃恢复 | 真实完成（多线程并发与崩溃模拟已测试；发送侧为模拟） |
+| 失败重试/次数上限/退避 | 真实完成（已测试） |
+| wxid 账号信息管理与匹配 | 真实完成（已测试）；**不代表真实企微多账号切换** |
+| 后台线程（QThread/信号） | 代码已实现；**GUI 实机未验证（无 PySide6）**；服务层并发安全已测试 |
+| 任务同步 | **模拟**（MockTaskAdapter；真实 API 未接入） |
+| 企业微信发送 | **模拟**（MockWeComSender） |
+| 执行中主动中断 | **未实现**（仅认领超时检测恢复，文档如实声明） |
+| 一机一码授权/离线 7 天 | **占位**（本轮未改） |
+| EXE 打包 | 未实现 |
+
+### 测试记录（真实执行）
+- 环境：Windows 10（19045），Python 3.14.6，未安装 PySide6。
+- 编译检查：`python -m compileall -q taskpilot tests main.py` → 通过。
+- 单元测试：`python -X utf8 -m unittest discover -s tests -v` → **Ran 64 tests, OK（64 通过 / 0 失败；含 0.1.1 原 27 项原样通过）**。
+- 完整明细见 `docs/测试报告_0.1.2.md`。
+- 未验证：GUI 实机启动/交互/线程信号（无 PySide6）；真实企微发送与真实 API（不存在该能力）。
+
+### 已知限制（摘要，详见 docs/已知问题与下一步建议_0.1.2.md）
+- at-least-once：发送成功后、终态提交前崩溃仍可能重发（模拟无害，真实发送前须幂等确认）。
+- 认领超时阈值须大于真实发送最大耗时，否则误接管存活实例任务。
+- GUI/QThread 行为未实机验证。
+
+### 变更文件清单
+- 新增：`taskpilot/services/account_service.py`、`taskpilot/workers.py`、`tests/test_reliability.py`、`docs/数据库迁移与状态机说明.md`、`docs/测试报告_0.1.2.md`、`docs/文件清单_0.1.2.md`、`docs/已知问题与下一步建议_0.1.2.md`
+- 修改：`taskpilot/migrations.py`、`taskpilot/database.py`、`taskpilot/repository.py`、`taskpilot/models.py`、`taskpilot/config.py`、`taskpilot/app.py`、`taskpilot/services/scheduler.py`、`taskpilot/services/sender.py`、`taskpilot/services/settings_service.py`、`taskpilot/services/task_service.py`、`taskpilot/ui/main_window.py`、`README.md`、`TASKPILOT_PROJECT_STATE.md`、`CHANGELOG.md`
+- 删除：无（`tests/test_core.py` 27 项原样保留未改动）
+
+## 0.1.1 开发测试版（2026-12-21）
+
+基线：用户提供的 TaskPilot_开发测试版_0.1.0 完整源码。本轮未改核心数据库字段、状态定义、模块接口签名与授权规则；未删除任何既有功能。
+
+### 新增
+- `taskpilot/migrations.py`：schema 版本化（PRAGMA user_version=1）、0.1.0 旧库识别升级（数据保留）、未来版本拒绝打开、幂等、未来迁移扩展点。
+- `taskpilot/logutil.py`：统一日志初始化（RotatingFileHandler，数据目录 logs/taskpilot.log，1MB×3 滚动；只记 ID/状态/错误类别）。
+- `taskpilot/services/settings_service.py`：同步间隔设置（app_settings 存储，默认 30 秒，5–3600 秒钳制，非法值回退默认）。
+- `SyncService` 适配器体系：`TaskSourceAdapter` 抽象接口、`SyncErrorKind`（network/auth/server/format/duplicate）、`SyncError`、`MockTaskAdapter` 模拟数据源；`import_tasks(records, detailed=True)` 返回 failed 计数与逐条失败原因。
+- `TaskRepository` 新增方法（只增不改）：`add_send_log`、`list_send_logs`、`get_setting`、`set_setting`、`set_status_if_pending`（条件更新防重复执行）。
+- `Database.transaction()` 事务上下文（提交/回滚/关闭）。
+- 界面：手动"模拟同步"按钮、调度 QTimer（5 秒）、自动模拟同步 QTimer（可配置间隔）、模拟警示文案更新。
+- 测试：新增 22 个用例（迁移四态与数据保留、时间边界与畸形拒绝、调度幂等/失败路径/条件更新、编辑保状态、适配器错误分类/坏数据/占位语义、间隔钳制、连接关闭）。
+
+### 修改
+- `database.py` / `repository.py` / `scheduler.py`：全部数据库访问改用事务上下文，修复 0.1.0 连接泄漏（sqlite3 的 with 只提交不关闭）。
+- `scheduler.py`：时间比较改为 naive 本地时间 `%Y-%m-%dT%H:%M:%S`（与 UI 存储一致，修复带时区偏移字符串比较不可靠问题）；加 `_running` 防重入守卫；先条件置状态成功才写日志（防重复日志）；日志改走 `repo.add_send_log`（服务层不再直连数据库）。
+- `sync_service.py`：导入校验归一 `scheduled_at`（接受空格分隔格式，拒绝时区偏移/畸形值）；缺外部 ID/缺必填/重复仍计入 skipped（与 0.1.0 返回结构完全兼容）；`sync_now()` 未配置适配器时保持占位异常语义。
+- `ui/main_window.py`：`TaskDialog` 编辑时回填原 status/source/external_task_id/id（修复编辑把已处理任务重置为 pending 的缺陷）；窗口标题版本号取自 config。
+- `app.py`：启动时初始化日志；数据库版本不受支持时弹窗提示并退出（返回码 3）。
+- `config.py`：APP_VERSION → 0.1.1。
+- `tests/test_core.py`：保留原 5 个用例不变，追加 22 个。
+- README.md / TASKPILOT_PROJECT_STATE.md：同步更新。
+
+### 修复
+- SQLite 连接泄漏（含 `Database.initialize`）。
+- 编辑任务重置状态导致将来可能重复发送。
+- 调度时间比较混用带时区偏移字符串与 naive 存储格式。
+- 调度器重复触发可能重复发送/重复写日志（条件更新 + 防重入）。
+
+### 数据库说明
+- 结构版本：1。**无任何 DDL 变更**，三表结构与 0.1.0 完全一致。
+- 迁移方式：打开时自动识别——空库建表置版本；旧库（user_version=0 且有 tasks 表）仅补版本标记，任务与日志原样保留；已置位库幂等跳过；高于支持版本拒绝打开且不修改。
+- 回滚/恢复：本版本未改结构，0.1.0 程序仍可直接读写同一库（user_version 元数据不影响旧程序）；无需数据回滚。
+- 数据风险：无删改数据路径；升级测试已验证旧库任务与日志保留。
+
+### 功能真实性清单
+| 功能 | 真实性 |
+|---|---|
+| SQLite 持久化/CRUD/去重/日志/设置 | 真实完成（已测试） |
+| schema 版本化与旧库兼容 | 真实完成（已测试） |
+| 时间校验归一 | 真实完成（已测试） |
+| 调度扫描/防重复/到期执行 | 真实完成（逻辑已测试；GUI 定时器驱动未实机验收） |
+| 任务同步 | **模拟**（MockTaskAdapter 示例数据；真实 API 未接入） |
+| 企业微信发送 | **模拟**（MockWeComSender，不触碰真实企微） |
+| 一机一码授权/离线 7 天 | **占位**（接口骨架，无保护能力） |
+| wxid 账号映射 | 未实现 |
+| 失败重试/崩溃恢复/后台常驻 | 未实现 |
+| EXE 打包 | 未实现 |
+
+### 测试记录（真实执行）
+- 环境：Windows 10（19045），Python 3.14.6，未安装 PySide6。
+- 编译检查：`python -m compileall -q taskpilot tests main.py` → 通过（COMPILE_OK）。
+- 单元测试：`python -m unittest discover -s tests -v` → **Ran 27 tests, OK（27 通过 / 0 失败）**。
+- 未覆盖/未验证：Windows GUI 实机启动与交互（开发机无 PySide6，**未验证**）；真实企微发送（不存在该能力）；真实 API 连通（不存在该能力）；授权校验（占位）。
+
+### 已知限制
+- 发送与置状态之间崩溃会重发（Mock 无害，接真实发送前须解决）。
+- created_at/updated_at（UTC）与 scheduled_at（本地时间）语义并存（遗留结构，改动需审批）。
+- 程序关闭调度即停；无后台常驻。
+- 同步间隔暂无设置界面（代码接口可用）。
+
+### 变更文件清单
+- 新增：`taskpilot/migrations.py`、`taskpilot/logutil.py`、`taskpilot/services/settings_service.py`、`CHANGELOG.md`
+- 修改：`taskpilot/database.py`、`taskpilot/repository.py`、`taskpilot/config.py`、`taskpilot/app.py`、`taskpilot/services/scheduler.py`、`taskpilot/services/sync_service.py`、`taskpilot/ui/main_window.py`、`tests/test_core.py`、`README.md`、`TASKPILOT_PROJECT_STATE.md`
+- 删除：无

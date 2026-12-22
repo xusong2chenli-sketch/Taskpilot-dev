@@ -1,0 +1,177 @@
+from typing import Optional
+from .database import Database
+from .models import Task
+
+def _escape_like(keyword: str) -> str:
+    """LIKE 模糊搜索转义：用户输入的 % _ \\ 按字面匹配。"""
+    return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+class TaskRepository:
+    def __init__(self, db: Database): self.db = db
+
+    def create(self, task: Task) -> Optional[int]:
+        """原子去重插入（0.1.3）：ON CONFLICT(external_task_id) DO NOTHING 只豁免
+        外部任务 ID 的唯一约束冲突（并发重复返回 None），其他约束错误仍正常抛出，
+        不使用 INSERT OR IGNORE 以免掩盖数据错误。"""
+        with self.db.transaction() as c:
+            cur = c.execute("""INSERT INTO tasks(external_task_id,wxid,group_name,message,scheduled_at,status,source)
+                VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(external_task_id) DO NOTHING""", (task.external_task_id,task.wxid,task.group_name,task.message,task.scheduled_at,task.status,task.source))
+            return int(cur.lastrowid) if cur.rowcount > 0 else None
+
+    def update(self, task: Task) -> bool:
+        """0.1.3：sending（执行中）任务禁止编辑——WHERE 条件保护，返回是否更新成功。"""
+        if task.id is None: raise ValueError("更新任务必须提供 id")
+        with self.db.transaction() as c:
+            cur = c.execute("""UPDATE tasks SET wxid=?,group_name=?,message=?,scheduled_at=?,status=?,updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND status!='sending'""",
+                (task.wxid,task.group_name,task.message,task.scheduled_at,task.status,task.id))
+            return cur.rowcount > 0
+
+    def delete(self, task_id: int) -> bool:
+        """0.1.3：sending（执行中）任务禁止删除——WHERE 条件保护，返回是否删除成功。"""
+        with self.db.transaction() as c:
+            cur = c.execute("DELETE FROM tasks WHERE id=? AND status!='sending'", (task_id,))
+            return cur.rowcount > 0
+
+    def get(self, task_id: int) -> Optional[dict]:
+        with self.db.transaction() as c: row=c.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_all(self) -> list[dict]:
+        with self.db.transaction() as c: rows=c.execute("SELECT * FROM tasks ORDER BY scheduled_at,id").fetchall()
+        return [dict(r) for r in rows]
+
+    def search_tasks(self, status: Optional[str] = None, group_keyword: str = "",
+                     wxid_keyword: str = "") -> list[dict]:
+        """按状态精确匹配 + 群名称/wxid 模糊搜索（0.1.2 界面筛选用，只读）。"""
+        sql = "SELECT * FROM tasks WHERE 1=1"
+        params: list = []
+        if status:
+            sql += " AND status=?"
+            params.append(status)
+        if group_keyword:
+            sql += " AND group_name LIKE ? ESCAPE '\\'"
+            params.append("%" + _escape_like(group_keyword) + "%")
+        if wxid_keyword:
+            sql += " AND wxid LIKE ? ESCAPE '\\'"
+            params.append("%" + _escape_like(wxid_keyword) + "%")
+        sql += " ORDER BY scheduled_at,id"
+        with self.db.transaction() as c:
+            rows = c.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def find_external(self, external_id: str) -> Optional[dict]:
+        with self.db.transaction() as c: row=c.execute("SELECT * FROM tasks WHERE external_task_id=?",(external_id,)).fetchone()
+        return dict(row) if row else None
+
+    def due_tasks(self, now_iso: str) -> list[dict]:
+        with self.db.transaction() as c:
+            rows=c.execute("SELECT * FROM tasks WHERE status='pending' AND scheduled_at<=? ORDER BY scheduled_at,id",(now_iso,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_status(self, task_id: int, status: str) -> None:
+        with self.db.transaction() as c: c.execute("UPDATE tasks SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",(status,task_id))
+
+    def set_status_if_pending(self, task_id: int, status: str) -> bool:
+        """条件更新：仅当任务仍为 pending 时置为目标状态，返回是否更新成功。
+        用于调度器防重复执行（第二次调用时任务已非 pending，更新失败即跳过）；
+        不新增状态值，不改变既有状态集合定义。"""
+        with self.db.transaction() as c:
+            cur=c.execute("UPDATE tasks SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",(status,task_id))
+            return cur.rowcount > 0
+
+    def add_send_log(self, task_id: int, success: bool, detail: str, simulated: bool = True) -> int:
+        """写入发送日志（新增方法，供调度器使用，避免服务层直连数据库）。"""
+        with self.db.transaction() as c:
+            cur=c.execute("INSERT INTO send_logs(task_id,success,detail,simulated) VALUES(?,?,?,?)",
+                          (task_id,int(success),detail,int(simulated)))
+            return int(cur.lastrowid)
+
+    def list_send_logs(self, task_id: Optional[int] = None) -> list[dict]:
+        with self.db.transaction() as c:
+            if task_id is None:
+                rows=c.execute("SELECT * FROM send_logs ORDER BY id").fetchall()
+            else:
+                rows=c.execute("SELECT * FROM send_logs WHERE task_id=? ORDER BY id",(task_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---- 0.1.2 调度可靠性：原子认领 / 终态事务 / 超时恢复 ----
+
+    def claim_task(self, task_id: int, now_str: str) -> Optional[str]:
+        """原子认领：仅当任务可执行（pending 且到期，或 retry_wait 且重试时间已到）时
+        单条 UPDATE 置为 sending 并写认领凭据 claimed_at。
+        SQLite 写锁保证多线程/多进程只有一个认领成功；返回凭据，失败返回 None。"""
+        claim_token = f"{now_str}#{task_id}"
+        with self.db.transaction() as c:
+            cur = c.execute("""UPDATE tasks SET status='sending', claimed_at=?, updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND (
+                    (status='pending' AND scheduled_at<=?)
+                    OR (status='retry_wait' AND next_retry_at IS NOT NULL AND next_retry_at<=?)
+                )""", (claim_token, task_id, now_str, now_str))
+            return claim_token if cur.rowcount > 0 else None
+
+    def finalize_task(self, task_id: int, claim_token: str, status: str,
+                      success: bool, detail: str, simulated: bool = True,
+                      attempt: Optional[int] = None, next_retry_at: Optional[str] = None,
+                      last_error: Optional[str] = None, retry_increment: bool = False) -> bool:
+        """终态事务：状态更新与发送日志写入在同一事务提交，保证一致性。
+        条件 WHERE status='sending' AND claimed_at=凭据：任务被超时恢复接管后，
+        旧执行流程的 finalize 失败（返回 False），不会覆盖新状态。"""
+        with self.db.transaction() as c:
+            cur = c.execute("""UPDATE tasks SET status=?, next_retry_at=?, last_error=?,
+                    retry_count=retry_count+?, claimed_at=NULL, updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND status='sending' AND claimed_at=?""",
+                (status, next_retry_at, last_error, 1 if retry_increment else 0, task_id, claim_token))
+            if cur.rowcount == 0:
+                return False
+            c.execute("INSERT INTO send_logs(task_id,success,detail,simulated,attempt) VALUES(?,?,?,?,?)",
+                      (task_id, int(success), detail, int(simulated), attempt))
+            return True
+
+    def stale_sending(self, cutoff_str: str) -> list[dict]:
+        """找出认领超时（claimed_at 早于 cutoff）的 sending 任务——崩溃/异常退出遗留。"""
+        with self.db.transaction() as c:
+            rows = c.execute("""SELECT * FROM tasks WHERE status='sending'
+                AND claimed_at IS NOT NULL AND substr(claimed_at,1,19)<? ORDER BY id""", (cutoff_str,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def recover_stale_task(self, task_id: int, claim_token: str, status: str,
+                           next_retry_at: Optional[str] = None, last_error: Optional[str] = None,
+                           retry_increment: bool = True, log_detail: Optional[str] = None) -> bool:
+        """恢复接管：仅当任务仍是同一凭据的 sending 时置为 retry_wait/failed（条件更新原子）。
+
+        0.1.3 原子化：传入 log_detail 时，状态/重试次数/下次重试时间/清凭据与恢复日志
+        在同一事务内完成，任一失败整体回滚（attempt=恢复前 retry_count+1）。
+        不传 log_detail 保持旧行为（不写日志），兼容既有调用与测试。"""
+        with self.db.transaction() as c:
+            cur = c.execute("""UPDATE tasks SET status=?, next_retry_at=?, last_error=?,
+                    retry_count=retry_count+?, claimed_at=NULL, updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND status='sending' AND claimed_at=?""",
+                (status, next_retry_at, last_error, 1 if retry_increment else 0, task_id, claim_token))
+            if cur.rowcount == 0:
+                return False
+            if log_detail is not None:
+                row = c.execute("SELECT retry_count FROM tasks WHERE id=?", (task_id,)).fetchone()
+                post_count = row["retry_count"] or 0
+                attempt = post_count if retry_increment else post_count + 1
+                c.execute("INSERT INTO send_logs(task_id,success,detail,simulated,attempt) VALUES(?,?,?,?,?)",
+                          (task_id, 0, log_detail, 1, attempt))
+            return True
+
+    def retry_ready_tasks(self, now_str: str) -> list[dict]:
+        """重试时间已到的 retry_wait 任务。"""
+        with self.db.transaction() as c:
+            rows = c.execute("""SELECT * FROM tasks WHERE status='retry_wait'
+                AND next_retry_at IS NOT NULL AND next_retry_at<=? ORDER BY next_retry_at,id""", (now_str,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_setting(self, key: str) -> Optional[str]:
+        with self.db.transaction() as c:
+            row=c.execute("SELECT value FROM app_settings WHERE key=?",(key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self.db.transaction() as c:
+            c.execute("""INSERT INTO app_settings(key,value) VALUES(?,?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",(key,value))
