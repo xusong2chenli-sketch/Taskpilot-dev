@@ -53,9 +53,21 @@
 **正式请求：请项目方提供 openapi.json 文件**（或可访问的文档地址与访问方式）。缺失文档清单（12 项）见 docs/已知问题与下一步建议_TP-API-001.md 第三节。
 推送回填地址/账号/密码与小程序路径按任务书 §11 仅作后续资料保留（TP-CALLBACK-001/TP-MINI-001/TP-NOTIFY-001），本轮未开发未假设。
 
-## 六、解压独立运行复验记录
+## 六、解压独立运行复验记录（真实执行）
 
-（ZIP 构建后回填：解压目录、unittest 全量结果、MD5、启动验证。）
+**交付包校验值**：
+- 文件：`D:\TaskPilot\TaskPilot_开发测试版_0.1.8.zip`
+- 文件数：**163**（git 已提交源码/文档/13 张截图 + 三份原始 .log 原件）
+- 大小：**4,668,160 字节**
+- MD5：**8aa896b432957295f92102b0cbf278c7**
+- 打包方式：`git ls-files` 已提交文件清单（无 `__pycache__`/临时物）+ docs/原始回归日志_TP-API-001.log、docs/原始新增测试日志_TP-API-001.log、docs/冒烟日志_TP-API-001.log 三份原件；顶层目录 TaskPilot_开发测试版_0.1.8/。
+
+**解压独立复验**（全新临时目录，与开发仓库完全隔离）：
+1. 解压后在解压顶层目录执行全量回归：`QT_QPA_PLATFORM=offscreen python -X utf8 -m unittest discover -s tests -v` → **Ran 394 tests in 169.501s，OK**（原始输出 D:/TaskPilot/unzip_verify_tpapi001.log）。
+2. 从解压目录以 windows 真实渲染运行冒烟脚本（独立启动模拟平台 HTTP 服务→配置→真实 HTTP 同步 21 条入库→外部暂停同步→故障注入 500 提示→连接测试→最大化/还原/缩放/安全关闭）→ **SMOKE_OK pages=13**（原始输出 D:/TaskPilot/unzip_smoke_tpapi001.log）。
+3. 结论：交付包可独立解压、独立运行全部测试与软件冒烟，不依赖开发仓库。
+
+说明：本节复验记录在 ZIP 构建后以补记提交写入 Git；ZIP 内本报告第六节为构建时占位文本，最终内容以远程分支最新提交为准（沿用上轮交付约定）。
 
 ## 七、如实声明
 
