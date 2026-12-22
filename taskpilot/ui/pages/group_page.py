@@ -95,6 +95,57 @@ class GroupPage(QWidget):
         self.empty = empty_label("暂无映射规则：未确认映射前，外部群名不会被当作实际企微群名使用")
         layout.addWidget(self.empty)
 
+        # ---- TP-API-001-R1：外部群标识映射（chat_id → 实际企微群名） ----
+        ext_title = QLabel("外部群标识映射（chat_id / to_wxids → 本机企微实际群名称，TP-API-001-R1）")
+        ext_title.setObjectName("CardTitle")
+        layout.addWidget(ext_title)
+        layout.addWidget(hint("真实平台任务的目标群标识（to_wxids 中的 chat_id）与本机企微群标识"
+                              "不是同一体系，不能直接认定相同：只有在本区人工确认的映射才会生效，"
+                              "没有映射时一律按未映射处理，绝不自动关联。外部群列表仅真实平台提供"
+                              "（只读拉取），模拟平台无此接口、不伪造数据。", "info"))
+        ext_bar = QHBoxLayout()
+        self.ext_fetch_btn = QPushButton("刷新外部群列表（只读）")
+        self.ext_fetch_btn.clicked.connect(self.fetch_external_groups)
+        self.ext_label_btn = QPushButton("刷新群标签（只读）")
+        self.ext_label_btn.setProperty("btnKind", "secondary")
+        self.ext_label_btn.clicked.connect(self.fetch_external_labels)
+        self.ext_cached_label = QLabel()
+        self.ext_cached_label.setObjectName("PageSubtitle")
+        ext_bar.addWidget(self.ext_fetch_btn)
+        ext_bar.addWidget(self.ext_label_btn)
+        ext_bar.addWidget(self.ext_cached_label, 1)
+        layout.addLayout(ext_bar)
+        self.ext_labels_label = QLabel()
+        self.ext_labels_label.setObjectName("HintInfo")
+        self.ext_labels_label.setWordWrap(True)
+        layout.addWidget(self.ext_labels_label)
+        ext_edit_bar = QHBoxLayout()
+        self.ext_mapping_chat = QLineEdit()
+        self.ext_mapping_chat.setPlaceholderText("外部群标识 chat_id（映射键，可从下表选中回填）")
+        self.ext_mapping_actual = QLineEdit()
+        self.ext_mapping_actual.setPlaceholderText("本机企微实际群名称（映射值，人工确认）")
+        self.ext_add_btn = QPushButton("建立/覆盖映射")
+        self.ext_add_btn.clicked.connect(self.add_ext_mapping)
+        self.ext_del_btn = QPushButton("解除选中映射")
+        self.ext_del_btn.setProperty("btnKind", "danger")
+        self.ext_del_btn.clicked.connect(self.delete_ext_mapping)
+        ext_edit_bar.addWidget(self.ext_mapping_chat, 2)
+        ext_edit_bar.addWidget(self.ext_mapping_actual, 2)
+        ext_edit_bar.addWidget(self.ext_add_btn)
+        ext_edit_bar.addWidget(self.ext_del_btn)
+        layout.addLayout(ext_edit_bar)
+        self.ext_table = QTableWidget(0, 7)
+        self.ext_table.setHorizontalHeaderLabels(
+            ["chat_id", "外部群名称", "群主", "人数", "标签", "映射状态", "映射结果（实际企微群名）"])
+        self.ext_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.ext_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.ext_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.ext_table.itemSelectionChanged.connect(self._on_ext_selected)
+        self.ext_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
+        layout.addWidget(self.ext_table, 1)
+        self.ext_empty = empty_label("尚未拉取外部群列表：切换到真实平台并保存配置后，点击“刷新外部群列表（只读）”")
+        layout.addWidget(self.ext_empty)
+
         lt = QLabel("配置变更操作记录（最近 50 条，新→旧；默认群名/启停/映射增删改均记录）")
         lt.setObjectName("CardTitle")
         layout.addWidget(lt)
@@ -108,7 +159,8 @@ class GroupPage(QWidget):
 
     # ---- 防重复点击：操作期间禁用全部动作按钮 ----
     def _action_buttons(self):
-        return (self.save_btn, self.refresh_btn, self.add_btn, self.update_btn, self.delete_btn)
+        return (self.save_btn, self.refresh_btn, self.add_btn, self.update_btn, self.delete_btn,
+                self.ext_fetch_btn, self.ext_label_btn, self.ext_add_btn, self.ext_del_btn)
 
     def _acquire(self) -> bool:
         if self._busy:
@@ -174,8 +226,146 @@ class GroupPage(QWidget):
             for _c, _w in enumerate((150, 110, 200, 200, 200)):
                 self.log_table.setColumnWidth(_c, _w)
             sync_table_empty(self.log_table, self.log_empty, len(logs))
+            self._refresh_external()
         except Exception as exc:  # TP-UI-002-08：加载失败不崩溃，统一反馈
             report_error(self, "群配置加载失败", exc)
+
+    # ---- TP-API-001-R1：外部群标识映射（chat_id → 实际企微群名） ----
+    def _real_client_or_none(self):
+        """真实平台只读客户端；未切换真实模式或配置不齐时返回 None 并提示。"""
+        config = self.win.api_config.get_config()
+        if config.get("api_mode") != "real" or not config.get("base_url") or not config.get("api_key"):
+            QMessageBox.information(
+                self, "外部群列表",
+                "外部群列表/群标签仅真实平台提供（只读）。\n"
+                "请先在“平台数据同步”页切换到真实平台并保存 API 地址与 API Key。\n"
+                "模拟平台无此接口，不伪造外部群数据。")
+            return None
+        from ...adapters.real_api_adapter import HnwbReadonlyClient
+        return HnwbReadonlyClient(config["base_url"], config["api_key"], timeout=10.0)
+
+    def fetch_external_groups(self):
+        client = self._real_client_or_none()
+        if client is None:
+            return
+        if self.win.submit_platform_query(client.group_list, self._on_ext_groups_done):
+            self.win.statusBar().showMessage("正在只读拉取外部群列表…")
+
+    def fetch_external_labels(self):
+        client = self._real_client_or_none()
+        if client is None:
+            return
+        if self.win.submit_platform_query(client.group_label_list, self._on_ext_labels_done):
+            self.win.statusBar().showMessage("正在只读拉取群标签…")
+
+    def _on_ext_groups_done(self, result):
+        if not result.get("ok", True):
+            QMessageBox.warning(self, "外部群列表拉取失败",
+                                result.get("message") or "只读拉取失败（详见同步错误信息）")
+            return
+        # HnwbReadonlyClient 成功时直接返回原始响应 dict（失败经 failed 信号走 ok=False 分支）
+        outcome = self.win.group_mapping.cache_groups(result)
+        if not outcome.get("ok"):
+            QMessageBox.warning(self, "外部群列表缓存失败", "\n".join(outcome.get("errors") or ["响应结构不符"]))
+            return
+        self.refresh()
+        QMessageBox.information(self, "外部群列表（只读）",
+                                f"已缓存 {outcome.get('count', 0)} 个外部群（{outcome.get('cached_at')}）。\n"
+                                "映射仍需人工确认：未建立映射的 chat_id 不会被自动关联到本机企微群。")
+
+    def _on_ext_labels_done(self, result):
+        if not result.get("ok", True):
+            QMessageBox.warning(self, "群标签拉取失败",
+                                result.get("message") or "只读拉取失败（详见同步错误信息）")
+            return
+        outcome = self.win.group_mapping.cache_labels(result)
+        if not outcome.get("ok"):
+            QMessageBox.warning(self, "群标签缓存失败", "\n".join(outcome.get("errors") or ["响应结构不符"]))
+            return
+        self.refresh()
+        self.win.statusBar().showMessage(f"群标签已缓存：{outcome.get('count', 0)} 个（只读）")
+
+    def _refresh_external(self):
+        service = self.win.group_mapping
+        config = service.get_config()
+        groups = config.get("groups") or []
+        labels = config.get("labels") or []
+        mappings = config.get("mappings") or {}
+        self.ext_cached_label.setText(
+            f"外部群缓存时间：{config.get('cached_at') or '尚未拉取'}    "
+            f"外部群数：{len(groups)}    已确认映射数：{len(mappings)}")
+        self.ext_labels_label.setText(
+            "群标签缓存：" + ("、".join(f"{one.get('name') or one.get('id')}" for one in labels)
+                              if labels else "尚未拉取（点击“刷新群标签（只读）”）"))
+        self.ext_table.setRowCount(len(groups))
+        for i, one in enumerate(groups):
+            cid = str(one.get("chat_id") or "")
+            mapped, status = service.resolve_chat_id(cid)
+            values = [cid, one.get("name") or "", one.get("owner_name") or one.get("owner") or "",
+                      "" if one.get("total") is None else str(one.get("total")),
+                      "、".join(one.get("labels") or []),
+                      "已确认映射" if status == "mapped" else "未映射（不自动关联）",
+                      mapped or ""]
+            for j, v in enumerate(values):
+                self.ext_table.setItem(i, j, QTableWidgetItem(str(v)))
+        self.ext_table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.ext_table.setHorizontalScrollMode(QTableWidget.ScrollPerPixel)
+        for _c, _w in enumerate((200, 200, 120, 60, 140, 150, 200)):
+            self.ext_table.setColumnWidth(_c, _w)
+        sync_table_empty(self.ext_table, self.ext_empty, len(groups))
+
+    def _on_ext_selected(self):
+        row = self.ext_table.currentRow()
+        if row < 0:
+            return
+        cid = self.ext_table.item(row, 0)
+        mapped = self.ext_table.item(row, 6)
+        self.ext_mapping_chat.setText(cid.text() if cid else "")
+        self.ext_mapping_actual.setText(mapped.text() if mapped else "")
+
+    def _selected_ext_chat_id(self):
+        row = self.ext_table.currentRow()
+        if row < 0:
+            return None
+        item = self.ext_table.item(row, 0)
+        return item.text() if item else None
+
+    def add_ext_mapping(self):
+        if not self._acquire():
+            return
+        try:
+            self.win.group_mapping.set_mapping(self.ext_mapping_chat.text(), self.ext_mapping_actual.text())
+            self.ext_mapping_chat.clear()
+            self.ext_mapping_actual.clear()
+            self.refresh()
+        except Exception as exc:
+            report_error(self, "外部群映射保存失败", exc)
+        finally:
+            self._release()
+
+    def delete_ext_mapping(self):
+        cid = self._selected_ext_chat_id() or self.ext_mapping_chat.text().strip()
+        if not cid:
+            QMessageBox.warning(self, "解除映射", "请先在外部群表中选中一行（或在输入框填写 chat_id）。")
+            return
+        answer = QMessageBox.question(
+            self, "解除映射二次确认",
+            f"确认解除外部群标识「{cid}」的映射？\n"
+            f"解除后该 chat_id 将按未映射处理，程序不会自动把它当作本机企微群。",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        if not self._acquire():
+            return
+        try:
+            self.win.group_mapping.remove_mapping(cid)
+            self.ext_mapping_chat.clear()
+            self.ext_mapping_actual.clear()
+            self.refresh()
+        except Exception as exc:
+            report_error(self, "解除外部群映射失败", exc)
+        finally:
+            self._release()
 
     def save(self):
         if not self._acquire():

@@ -91,6 +91,53 @@ class SyncWorker(QObject):
             self._busy = False
 
 
+class PlatformQueryWorker(QObject):
+    """TP-API-001-R1：后台执行一次平台只读查询（连接探测/群列表/职位消息）。
+
+    GUI 线程把可调用对象（闭包，内部只做只读 GET 与本地缓存写入）放入
+    _pending，经队列信号触发 run_once；结果经 finished/failed 队列回 GUI。
+    busy 标志防重叠；request_stop 后不再接受新任务。绝不发起写入请求。"""
+    finished = Signal(dict)
+    failed = Signal(str)
+    skipped = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self._pending = None
+        self._busy = False
+        self._stopping = False
+
+    def submit(self, fn) -> bool:
+        """GUI 线程调用：登记待执行查询（已有任务时拒绝，防重叠）。"""
+        if self._busy or self._pending is not None or self._stopping:
+            return False
+        self._pending = fn
+        return True
+
+    @Slot()
+    def request_stop(self):
+        self._stopping = True
+
+    @Slot()
+    def run_once(self):
+        if self._stopping:
+            return
+        if self._busy or self._pending is None:
+            self.skipped.emit()
+            return
+        fn = self._pending
+        self._pending = None
+        self._busy = True
+        try:
+            result = fn()
+            self.finished.emit(result if isinstance(result, dict) else {"ok": True})
+        except Exception as e:
+            logger.exception("后台平台只读查询异常")
+            self.failed.emit(str(e))
+        finally:
+            self._busy = False
+
+
 class BackgroundRunner:
     """持有一个 QThread 与移入其中的 worker；提供启动与安全停止。
 

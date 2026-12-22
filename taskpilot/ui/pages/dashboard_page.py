@@ -99,8 +99,16 @@ class DashboardPage(QWidget):
                      "pending_confirm": "待确认（存在多个历史账号，执行暂停）",
                      "unconfigured": "未配置（配置前不导入/执行任务）"}.get(node["state"], node["state"])
         config = win.api_config.get_config()
-        conn_state = {"unconfigured": "未配置", "mock_only": "仅模拟（无真实接口资料）"}.get(
+        conn_state = {"unconfigured": "未配置", "mock_only": "仅模拟（无真实接口资料）",
+                      "real_configured": "真实平台已配置（只读，未验证连接）",
+                      "connected_verified": "真实平台连接已验证（只读）"}.get(
             config.get("connection_state"), config.get("connection_state") or "未配置")
+        # TP-API-001-R1：数据源描述按当前适配器如实区分（模拟≠真实只读）
+        adapter = getattr(win.sync, "adapter", None)
+        if adapter is not None and not getattr(adapter, "simulated", True):
+            source_text = "真实平台只读数据源（hnwb.net，本阶段不发送）"
+        else:
+            source_text = "模拟数据源，未连接外部平台"
         interval = win.settings.get_sync_interval()
         auto_text = "开启" if config.get("auto_sync_enabled", True) else "暂停"
         active = win.repo.active_lease_count()
@@ -108,7 +116,7 @@ class DashboardPage(QWidget):
         error_text = config.get("last_sync_error") or "无"
         self.run_status_label.setText(
             f"本机节点 wxid：{node_text}\n"
-            f"外部平台同步状态：{conn_state}（模拟数据源，未连接外部平台）\n"
+            f"外部平台同步状态：{conn_state}（{source_text}）\n"
             f"最近同步时间：{config.get('last_sync_at') or '尚未同步'}    "
             f"自动同步：{auto_text}（间隔 {interval} 秒）\n"
             f"任务执行状态：{exec_text}；调度：{win._last_schedule_summary}\n"

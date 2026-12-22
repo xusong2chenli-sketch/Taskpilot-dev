@@ -9,13 +9,16 @@ from ..services.task_service import TaskService
 from ..services.scheduler import TaskScheduler
 from ..services.sync_service import SyncService,MockTaskAdapter
 from ..adapters.mock_api_adapter import HttpMockApiAdapter  # TP-API-001：真实 HTTP 模拟平台适配器
+from ..adapters.real_api_adapter import RealApiAdapter,HnwbReadonlyClient  # TP-API-001-R1：真实只读
 from ..services.settings_service import SettingsService,MIN_SYNC_INTERVAL,MAX_SYNC_INTERVAL
 from ..services.account_service import AccountService,AccountRepository
 from ..services.node_service import NodeService
 from ..services.review_service import ReviewService
 from ..services.api_config_service import ApiConfigService
 from ..services.task_group_service import TaskGroupService
-from ..workers import SchedulerWorker,SyncWorker,BackgroundRunner
+from ..services.group_mapping_service import GroupMappingService  # TP-API-001-R1：外部群标识映射
+from ..services.job_info_service import JobInfoService  # TP-API-001-R1：职位消息
+from ..workers import SchedulerWorker,SyncWorker,BackgroundRunner,PlatformQueryWorker
 # TP-UI-001：统一壳组件与页面（STATUS_LABELS/status_label 唯一定义处迁至 status_badge，
 # 此处导入保持 main_window 命名空间同名，旧测试 patch/引用兼容）
 from .components.sidebar import Sidebar
@@ -377,25 +380,27 @@ class SettingsDialog(QDialog):
         return interval
 
 class ApiConfigDialog(QDialog):
-    """外部平台 API 配置（0.1.6 TP-016 §3）。
+    """外部平台 API 配置（0.1.6 TP-016 §3；TP-API-001-R1 真实只读模式）。
 
-    API Key 密码形式显示；测试连接明确提示尚未配置真实接口（不伪造成功）；
+    API Key 密码形式显示；旧版测试连接语义保留（不伪造成功）；
     自动同步启用/暂停与间隔在此保存；最近同步时间/结果/错误只读展示。
-    存储安全说明：当前本地明文保存，Windows 凭据加密存储尚未实现（见交付文档）。
+    存储安全（R1）：Key 优先 Windows DPAPI 加密落盘（当前用户范围）；
+    DPAPI 不可用/失败时回退明文并在保存提示中明示风险（不把掩码说成加密）。
     """
     def __init__(self,parent,api_config:ApiConfigService,settings:SettingsService):
         super().__init__(parent); self.api=api_config; self.settings=settings
-        self.setWindowTitle("外部平台配置"); self.resize(560,420)
+        self.setWindowTitle("外部平台配置"); self.resize(560,460)
         layout=QVBoxLayout(self)
-        hint=QLabel("当前未获得外部平台正式 API 文档：同步使用模拟数据源验证流程，不发起真实请求。\n"
-                    "API Key 以密码形式显示，不会写入日志；本地存储加密尚未实现（明文保存，请勿在共用电脑填写真实密钥）。")
+        hint=QLabel("支持模拟平台与真实平台只读模式（hnwb.net OpenAPI，本阶段仅读取、不发送、不回写）。\n"
+                    "API Key 以密码形式显示，不写入日志；本地存储优先 Windows DPAPI 加密（当前用户范围），"
+                    "加密不可用时回退明文并明确提示风险。真实平台默认地址：https://www.hnwb.net/openapi")
         hint.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:8px"); layout.addWidget(hint)
         form=QFormLayout()
-        self.base_url=QLineEdit(); self.base_url.setPlaceholderText("https://平台地址（待正式 API 文档确定）")
+        self.base_url=QLineEdit(); self.base_url.setPlaceholderText("https://www.hnwb.net/openapi（真实平台）或模拟平台地址")
         self.api_key=QLineEdit(); self.api_key.setEchoMode(QLineEdit.Password)
         self.api_key.setPlaceholderText("API Key（密码显示，不进日志）")
         form.addRow("API 服务地址",self.base_url); form.addRow("API Key",self.api_key)
-        self.auto_sync=QCheckBox("启用自动同步（模拟数据源）")
+        self.auto_sync=QCheckBox("启用自动同步")
         self.interval=QSpinBox(); self.interval.setRange(MIN_SYNC_INTERVAL,MAX_SYNC_INTERVAL)
         self.interval.setSuffix(" 秒"); self.interval.setValue(settings.get_sync_interval())
         form.addRow("自动同步",self.auto_sync); form.addRow("同步间隔",self.interval)
@@ -412,22 +417,35 @@ class ApiConfigDialog(QDialog):
         self.base_url.setText(config.get("base_url") or "")
         self.api_key.setText(config.get("api_key") or "")
         self.auto_sync.setChecked(bool(config.get("auto_sync_enabled",True)))
-        state={"unconfigured":"未配置","mock_only":"仅模拟（无真实接口资料）"}.get(
+        state={"unconfigured":"未配置","mock_only":"仅模拟（无真实接口资料）",
+               "real_configured":"真实平台已配置（只读，未验证连接）",
+               "connected_verified":"真实平台连接已验证（只读）"}.get(
             config.get("connection_state"),config.get("connection_state") or "未配置")
         last_at=config.get("last_sync_at") or "尚未同步"
         result=config.get("last_sync_result")
         result_text=(f"新增 {result.get('inserted',0)} / 跳过 {result.get('skipped',0)} / 失败 {result.get('failed',0)}"
                      if isinstance(result,dict) else "尚未同步")
         error=config.get("last_sync_error") or "无"
-        self.status_label.setText(f"连接状态：{state}\n最近同步时间：{last_at}\n最近同步结果：{result_text}\n最近同步错误：{error}")
+        key_note=""
+        if config.get("key_decrypt_failed"):
+            key_note="\n密钥解密失败（可能更换了 Windows 用户或电脑）：请重新填写 API Key。"
+        elif config.get("api_key") and not config.get("key_encrypted"):
+            key_note="\n密钥当前为明文存储（DPAPI 不可用，风险已标注）：请勿在共用电脑填写真实密钥。"
+        self.status_label.setText(f"连接状态：{state}\n最近同步时间：{last_at}\n最近同步结果：{result_text}\n最近同步错误：{error}{key_note}")
     def save_config(self):
         try:
-            self.api.save_config(self.base_url.text(),self.api_key.text())
+            saved=self.api.save_config(self.base_url.text(),self.api_key.text())
             self.api.set_auto_sync_enabled(self.auto_sync.isChecked())
             self.settings.set_sync_interval(self.interval.value())
             self.refresh()
-            QMessageBox.information(self,"配置已保存","API 配置已保存到本地（重启后保留）。\n"
-                "提醒：当前无真实接口资料，同步仍为模拟数据源；密钥存储加密尚未实现。")
+            if saved.get("api_key") and saved.get("key_encrypted"):
+                key_note="API Key 已通过 Windows DPAPI 加密保存（仅当前 Windows 用户可解密）。"
+            elif saved.get("api_key"):
+                key_note=("风险提示：DPAPI 加密不可用，API Key 当前为明文保存在本地数据库。"
+                          "请勿在共用电脑填写真实密钥；界面掩码不等于加密。")
+            else:
+                key_note="尚未填写 API Key：同步使用内置模拟示例数据。"
+            QMessageBox.information(self,"配置已保存","API 配置已保存到本地（重启后保留）。\n"+key_note)
         except Exception as e: QMessageBox.warning(self,"无法保存",str(e))
     def clear_config(self):
         if QMessageBox.question(self,"确认清空","确定清空 API 地址与 API Key 吗？\n（自动同步开关与历史同步结果保留）",
@@ -480,6 +498,7 @@ class MainWindow(QMainWindow):
     # GUI 线程发出的触发信号：跨线程连接到 worker.run_once 时自动使用队列连接
     trigger_schedule=Signal()
     trigger_sync=Signal()
+    trigger_platform_query=Signal()  # TP-API-001-R1：平台只读查询触发（类级声明）
 
     def __init__(self, repo):
         super().__init__(); self.repo=repo
@@ -493,9 +512,11 @@ class MainWindow(QMainWindow):
         # 0.1.6：外部平台 API 配置与 API 任务群配置（本地持久化，重启保留）
         self.api_config=ApiConfigService(repo)
         self.task_group=TaskGroupService(repo)
-        # TP-API-001：按 API 配置选择数据源——配置了模拟平台地址+Key 时用
-        # HttpMockApiAdapter（真实 HTTP 访问独立模拟服务）；否则回退内置
-        # MockTaskAdapter（示例数据，不连接任何外部平台）。真实模式未适配，禁止启用。
+        # TP-API-001-R1：外部群标识（chat_id）映射与群列表/标签缓存服务
+        self.group_mapping=GroupMappingService(repo)
+        # TP-API-001 / R1：按 API 配置选择数据源——模拟模式配置地址+Key 用
+        # HttpMockApiAdapter；真实模式配置地址+Key 用 RealApiAdapter（只读）；
+        # 否则回退内置 MockTaskAdapter（示例数据，不连接任何外部平台）。
         self.sync=SyncService(repo, adapter=self._build_sync_adapter(), node_service=self.node_service,
                               api_config=self.api_config, task_group=self.task_group)
         self._sync_adapter_sig=self._sync_adapter_signature()
@@ -559,6 +580,16 @@ class MainWindow(QMainWindow):
         self.sync_worker.finished.connect(self.on_sync_done)
         self.sync_worker.failed.connect(self.on_sync_error)
         self.sync_worker.skipped.connect(self.on_sync_skipped)
+        # TP-API-001-R1：平台只读查询常驻线程（连接探测/外部群拉取/职位消息生成）
+        # 同一线程串行执行，页面切换不重复创建；GUI 只发触发信号、经队列信号收结果
+        self.platform_worker=PlatformQueryWorker()
+        self.platform_runner=BackgroundRunner(self.platform_worker,self)
+        self.trigger_platform_query.connect(self.platform_worker.run_once)
+        self.platform_worker.finished.connect(self._on_platform_query_done)
+        self.platform_worker.failed.connect(self._on_platform_query_error)
+        self.platform_worker.skipped.connect(self._on_platform_query_skipped)
+        self._platform_query_handler=None
+        self._platform_query_pending=False
         # 调度定时器：每 5 秒触发一次后台扫描（GUI 线程仅发信号，不执行耗时逻辑）
         self.schedule_timer=QTimer(self); self.schedule_timer.setInterval(5000)
         self.schedule_timer.timeout.connect(self.trigger_schedule.emit); self.schedule_timer.start()
@@ -574,8 +605,14 @@ class MainWindow(QMainWindow):
     # ---- 状态提示 ----
     def _set_sync_summary(self,text): self._last_sync_summary=text; self._update_status_labels()
     def _set_schedule_summary(self,text): self._last_schedule_summary=text; self._update_status_labels()
+    def _sync_source_text(self):
+        """TP-API-001-R1：数据源描述按当前适配器如实区分（模拟≠真实）。"""
+        adapter=getattr(self.sync,"adapter",None)
+        if adapter is not None and not getattr(adapter,"simulated",True):
+            return "真实平台只读数据源（hnwb.net，本阶段不发送）"
+        return "模拟数据源"
     def _update_status_labels(self):
-        self.sync_status.setText(f"同步状态：{self._last_sync_summary}（间隔 {self.settings.get_sync_interval()} 秒，模拟数据源）")
+        self.sync_status.setText(f"同步状态：{self._last_sync_summary}（间隔 {self.settings.get_sync_interval()} 秒，{self._sync_source_text()}）")
         self.schedule_status.setText(f"调度状态：{self._last_schedule_summary}（每 5 秒后台扫描，模拟发送）")
         self._refresh_topbar()
     def _refresh_topbar(self):
@@ -629,7 +666,9 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self,"模拟同步","已有同步任务正在进行，本次手动同步跳过（同一时间不重复启动）。")
             return
         self._set_sync_btn_enabled(True)  # TP-UI-002：同步结束恢复按钮
-        summary=(f"[模拟同步] 获取 {result.get('fetched',0)}，新增 {result.get('inserted',0)}，变更 {result.get('updated',0)}，跳过 {result.get('skipped',0)}"
+        is_real=not getattr(getattr(self.sync,"adapter",None),"simulated",True)
+        tag="[真实只读同步]" if is_real else "[模拟同步]"
+        summary=(f"{tag} 获取 {result.get('fetched',0)}，新增 {result.get('inserted',0)}，变更 {result.get('updated',0)}，跳过 {result.get('skipped',0)}"
                  f"（重复 {result.get('skipped_duplicate',0)}，wxid不匹配 {result.get('skipped_wxid_mismatch',0)}，"
                  f"wxid为空 {result.get('skipped_wxid_empty',0)}），失败 {result.get('failed',0)}")
         self._set_sync_summary(summary)
@@ -639,18 +678,26 @@ class MainWindow(QMainWindow):
             self.sync_page.refresh_status()
         if self._manual_sync_pending:
             self._manual_sync_pending=False
-            QMessageBox.information(self,"模拟同步结果",
-                f"本次为模拟同步（Mock 数据源，未连接外部平台）。\n新增 {result.get('inserted',0)} 条，"
-                f"跳过 {result.get('skipped',0)} 条（其中 wxid 不匹配 {result.get('skipped_wxid_mismatch',0)} 条、"
-                f"wxid 为空 {result.get('skipped_wxid_empty',0)} 条），失败 {result.get('failed',0)} 条。\n"
-                "仅与本机节点 wxid 完全匹配的任务会被导入。")
+            if is_real:
+                QMessageBox.information(self,"真实只读同步结果",
+                    f"本次为真实平台只读同步（hnwb.net，仅读取数据，不发送、不回写）。\n新增 {result.get('inserted',0)} 条，"
+                    f"跳过 {result.get('skipped',0)} 条（其中 wxid 不匹配 {result.get('skipped_wxid_mismatch',0)} 条、"
+                    f"wxid 为空 {result.get('skipped_wxid_empty',0)} 条），失败 {result.get('failed',0)} 条。\n"
+                    "仅与本机节点 wxid 完全匹配的任务会被导入。")
+            else:
+                QMessageBox.information(self,"模拟同步结果",
+                    f"本次为模拟同步（Mock 数据源，未连接外部平台）。\n新增 {result.get('inserted',0)} 条，"
+                    f"跳过 {result.get('skipped',0)} 条（其中 wxid 不匹配 {result.get('skipped_wxid_mismatch',0)} 条、"
+                    f"wxid 为空 {result.get('skipped_wxid_empty',0)} 条），失败 {result.get('failed',0)} 条。\n"
+                    "仅与本机节点 wxid 完全匹配的任务会被导入。")
     def on_sync_error(self,message):
         self._set_sync_btn_enabled(True)  # TP-UI-002：异常也要恢复按钮，防永久禁用
         self._set_sync_summary(f"执行异常：{message}")
         self.statusBar().showMessage(f"同步异常：{message}")
         if self._manual_sync_pending:
             self._manual_sync_pending=False
-            QMessageBox.warning(self,"模拟同步失败",message)
+            is_real=not getattr(getattr(self.sync,"adapter",None),"simulated",True)
+            QMessageBox.warning(self,"真实只读同步失败" if is_real else "模拟同步失败",message)
     def on_sync_skipped(self):
         """TP-UI-002：worker 层跳过（上一次同步未结束）同样恢复按钮，防手动同步入口卡死。"""
         self._set_sync_btn_enabled(True)
@@ -658,6 +705,46 @@ class MainWindow(QMainWindow):
         if self._manual_sync_pending:
             self._manual_sync_pending=False
             QMessageBox.information(self,"模拟同步","已有同步任务正在进行，本次手动同步跳过（同一时间不重复启动）。")
+
+    # ---- TP-API-001-R1：平台只读查询（连接探测/群列表/职位消息）----
+    def submit_platform_query(self,fn,handler)->bool:
+        """GUI 线程入口：登记后台只读查询并指定结果处理器。
+
+        同一时间只允许一个查询（busy/pending 时拒绝并提示），
+        handler(result_dict) 在 GUI 线程经队列信号回调。绝不发起写入请求。"""
+        if self._platform_query_pending or self.platform_worker._busy:
+            QMessageBox.information(self,"查询进行中","已有平台查询正在进行，请稍后再试（同一时间不重复发起）。")
+            return False
+        self._platform_query_handler=handler
+        if not self.platform_worker.submit(fn):
+            self._platform_query_handler=None
+            QMessageBox.information(self,"查询进行中","已有平台查询正在进行，请稍后再试（同一时间不重复发起）。")
+            return False
+        self._platform_query_pending=True
+        self.trigger_platform_query.emit()
+        return True
+    def _on_platform_query_done(self,result):
+        """队列回调（GUI 线程）：把结果交给登记的处理器；无处理器时仅提示状态。"""
+        self._platform_query_pending=False
+        handler=self._platform_query_handler; self._platform_query_handler=None
+        if handler is not None:
+            try: handler(result)
+            except Exception as exc: report_error(self,"平台查询结果处理失败",exc)
+        else:
+            self.statusBar().showMessage("平台查询已完成")
+        self._update_status_labels()
+    def _on_platform_query_error(self,message):
+        self._platform_query_pending=False
+        handler=self._platform_query_handler; self._platform_query_handler=None
+        self.statusBar().showMessage(f"平台查询失败：{message}")
+        if handler is not None:
+            try: handler({"ok":False,"message":message,"errors":[{"kind":"exception","message":message}]})
+            except Exception as exc: report_error(self,"平台查询结果处理失败",exc)
+        else:
+            QMessageBox.warning(self,"平台查询失败",message)
+    def _on_platform_query_skipped(self):
+        self._platform_query_pending=False
+        self._platform_query_handler=None
 
     # ---- 界面操作 ----
     def _set_sync_btn_enabled(self,enabled):
@@ -704,13 +791,18 @@ class MainWindow(QMainWindow):
         self.sidebar.set_current(key)
         page.refresh()
     def _build_sync_adapter(self):
-        """TP-API-001：按 API 配置构建同步数据源。
+        """TP-API-001 / R1：按 API 配置构建同步数据源。
 
-        模拟模式且地址+Key 齐备 → HttpMockApiAdapter（真实 HTTP 访问独立模拟
-        平台服务）；否则回退内置 MockTaskAdapter（示例数据）。真实模式未完成
-        适配，任何情况下不构建真实适配器。"""
+        - 真实模式且地址+Key 齐备 → RealApiAdapter（hnwb.net 只读 GET）；
+        - 模拟模式且地址+Key 齐备 → HttpMockApiAdapter（真实 HTTP 访问独立
+          模拟平台服务）；
+        - 否则回退内置 MockTaskAdapter（示例数据）。
+        两种适配器输出统一 ExternalTask 标准对象，UI/调度器不感知差异。"""
         config=self.api_config.get_config()
-        if config.get("api_mode","mock")=="mock" and config.get("base_url") and config.get("api_key"):
+        mode=config.get("api_mode","mock")
+        if config.get("base_url") and config.get("api_key"):
+            if mode=="real":
+                return RealApiAdapter(config["base_url"],config["api_key"])
             return HttpMockApiAdapter(config["base_url"],config["api_key"])
         return MockTaskAdapter()
     def _sync_adapter_signature(self):
@@ -776,7 +868,7 @@ class MainWindow(QMainWindow):
         self.api_config.set_auto_sync_enabled(not enabled)
         if not enabled:
             self.sync_timer.start()
-            self.statusBar().showMessage("自动同步已恢复（模拟数据源）")
+            self.statusBar().showMessage(f"自动同步已恢复（{self._sync_source_text()}）")
         else:
             self.sync_timer.stop()
             self.statusBar().showMessage("自动同步已暂停（可点击「模拟同步」手动执行）")
@@ -882,7 +974,8 @@ class MainWindow(QMainWindow):
     def _try_shutdown(self)->bool:
         ok1=self.scheduler_runner.stop(wait_ms=self.SHUTDOWN_WAIT_MS)
         ok2=self.sync_runner.stop(wait_ms=self.SHUTDOWN_WAIT_MS)
-        return ok1 and ok2
+        ok3=self.platform_runner.stop(wait_ms=self.SHUTDOWN_WAIT_MS)
+        return ok1 and ok2 and ok3
 
     def _shutdown_retry(self):
         if self._try_shutdown():

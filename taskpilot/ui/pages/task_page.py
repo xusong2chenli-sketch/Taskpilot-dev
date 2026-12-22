@@ -48,9 +48,85 @@ class TaskDetailDialog(QDialog):
         message.setPlainText(row.get("message") or "")
         message.setReadOnly(True)
         layout.addWidget(message, 1)
+        # ---- TP-API-001-R1：职位消息预览（真实只读；仅外部任务提供入口） ----
+        self.row = row
+        self._win_ref = parent if hasattr(parent, "submit_platform_query") else getattr(parent, "win", None)
+        self.job_btn = None
+        if row.get("external_task_id") and self._win_ref is not None:
+            self.job_btn = QPushButton("生成职位消息预览（真实只读，不发送）")
+            self.job_btn.setProperty("btnKind", "secondary")
+            self.job_btn.clicked.connect(self._build_job_preview)
+            layout.addWidget(self.job_btn)
         close = QPushButton("关闭")
         close.clicked.connect(self.accept)
         layout.addWidget(close)
+
+    # ---- TP-API-001-R1：职位消息预览 ----
+    def _build_job_preview(self):
+        """任务详情 → 解析职位 ID → /job/info → 链接 → 消息（全程后台只读）。"""
+        win = self._win_ref
+        config = win.api_config.get_config()
+        if config.get("api_mode") != "real" or not config.get("base_url") or not config.get("api_key"):
+            QMessageBox.information(
+                self, "职位消息预览",
+                "职位消息预览需要真实平台只读接口（/wxb-task/detail 与 /job/info）。\n"
+                "请先在“平台数据同步”页切换到真实平台并保存 API 地址与 API Key。\n"
+                "模拟平台无职位接口，不生成模拟职位内容冒充真实数据。")
+            return
+        ext_id = self.row.get("external_task_id")
+        from ...adapters.real_api_adapter import HnwbReadonlyClient
+        from ...services.job_info_service import JobInfoService
+        client = HnwbReadonlyClient(config["base_url"], config["api_key"], timeout=10.0)
+        repo = win.repo
+
+        def _query():
+            payload = client.task_detail(ext_id)
+            detail = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+            service = JobInfoService(client=client, simulated=False, repo=repo)
+            outcome = service.build_task_message(detail)
+            outcome["jobs"] = [j.to_dict() for j in outcome.get("jobs") or []]
+            return outcome
+
+        self.job_btn.setEnabled(False)
+        if not win.submit_platform_query(_query, self._on_job_preview_done):
+            self.job_btn.setEnabled(True)
+
+    def _on_job_preview_done(self, result):
+        if self.job_btn is not None:
+            self.job_btn.setEnabled(True)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("职位消息预览（只读生成，真实发送仍禁用）")
+        dlg.resize(620, 560)
+        lay = QVBoxLayout(dlg)
+        if result.get("ok"):
+            lay.addWidget(hint("以下为按模板生成的职位群消息文本预览：仅生成文本，"
+                               "真实企微发送仍禁用；职位信息与详情链接分别列出于下方。", "info"))
+            text = QTextEdit()
+            text.setPlainText(result.get("message") or "")
+            text.setReadOnly(True)
+            lay.addWidget(text, 1)
+            urls = result.get("detail_urls") or {}
+            info = QLabel("职位 ID：" + "、".join(result.get("job_ids") or []) + "\n"
+                          + "\n".join(f"详情链接（{jid}）：{url}" for jid, url in urls.items()))
+            info.setWordWrap(True)
+            info.setTextInteractionFlags(info.textInteractionFlags() | Qt.TextSelectableByMouse)
+            lay.addWidget(info)
+        else:
+            lay.addWidget(hint("职位消息生成失败：未产出消息文本（不生成虚假职位内容）。"
+                               "失败原因如下：", "error"))
+            errors = list(result.get("errors") or [])
+            if result.get("message"):
+                errors.insert(0, str(result["message"]))
+            text = QTextEdit()
+            text.setPlainText("\n".join(errors) or "未知错误")
+            text.setReadOnly(True)
+            lay.addWidget(text, 1)
+            if result.get("job_ids"):
+                lay.addWidget(QLabel("已解析到的职位 ID：" + "、".join(result["job_ids"])))
+        btn = QPushButton("关闭")
+        btn.clicked.connect(dlg.accept)
+        lay.addWidget(btn)
+        dlg.exec()
 
 
 class TaskPage(QWidget):

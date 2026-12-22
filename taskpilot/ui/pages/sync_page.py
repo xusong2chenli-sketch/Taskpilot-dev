@@ -2,12 +2,13 @@
 
 API Base URL / API Key（输入可见性切换，保存后默认掩码）/ 连接状态 /
 自动同步开关 / 间隔 / 最近同步时间与结果 / 手动同步 / 同步日志。
-安全：Key 不进普通日志（展示用 mask_api_key）；无真实 API 文档只用 Mock，
-所有同步文案明确标注「模拟同步」；测试连接不伪造成功。
+安全：Key 不进普通日志（展示用 mask_api_key）；模拟模式文案明确标注「模拟同步」；
+TP-API-001-R1：真实平台只读模式（hnwb.net OpenAPI）已接入，文案如实区分，
+测试连接不伪造成功；Key 优先 DPAPI 加密落盘，不可用时明示明文风险。
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QLineEdit, QCheckBox, QSpinBox, QFormLayout, QTableWidget, QHeaderView,
-                               QTableWidgetItem, QMessageBox, QComboBox)
+                               QTableWidgetItem, QMessageBox, QComboBox, QDialog, QTextEdit)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItemModel
 
@@ -27,34 +28,34 @@ class SyncPage(QWidget):
         title = QLabel("平台数据同步")
         title.setObjectName("PageTitle")
         layout.addWidget(title)
-        subtitle = QLabel("外部平台 API 配置与同步 · 当前为模拟数据源（Mock），未连接外部平台")
-        subtitle.setObjectName("PageSubtitle")
-        layout.addWidget(subtitle)
-        layout.addWidget(hint("当前未获得外部平台正式 API 文档：同步使用模拟数据源验证流程，不发起真实请求。"
-                              "API Key 以密码形式显示、保存后掩码展示，不会写入日志；"
-                              "本地存储加密尚未实现（明文保存，请勿在共用电脑填写真实密钥）。", "warn"))
-        # TP-API-001 §9：模拟模式醒目标注（常驻，不可关闭）
+        self.subtitle = QLabel("外部平台 API 配置与同步 · 当前为模拟数据源（Mock），未连接外部平台")
+        self.subtitle.setObjectName("PageSubtitle")
+        layout.addWidget(self.subtitle)
+        layout.addWidget(hint("支持模拟平台与真实平台只读模式（hnwb.net OpenAPI）。真实模式本阶段仅读取数据，"
+                              "不发送、不回写、不修改平台任务。API Key 以密码形式显示、保存后掩码展示，不会写入日志；"
+                              "本地存储优先 Windows DPAPI 加密（当前用户范围），加密不可用时回退明文并明确提示风险。", "warn"))
+        # TP-API-001 §9 / R1：模式醒目标注（常驻，不可关闭；文案随模式切换）
         self.mock_banner = hint("当前连接的是 TaskPilot 本地模拟平台，不是真实业务平台。"
                                 "模拟平台需独立启动（python -m mock_platform），通过真实 HTTP 请求同步；"
                                 "未配置模拟地址时使用内置示例数据（Mock）。", "warn")
         layout.addWidget(self.mock_banner)
         form = QFormLayout()
-        # TP-API-001 §9：API 模式选择——模拟平台可选；真实平台禁用（未完成适配）
+        # TP-API-001 §9 / R1：API 模式选择——模拟平台与真实平台只读均可选
         self.api_mode = QComboBox()
         mode_model = QStandardItemModel(self.api_mode)
         from PySide6.QtGui import QStandardItem
         mock_item = QStandardItem("模拟平台（本地 HTTP 模拟服务）")
         mock_item.setData(MODE_MOCK, Qt.UserRole)
-        real_item = QStandardItem("真实平台（未适配，待正式 API 文档，禁用）")
+        real_item = QStandardItem("真实平台（hnwb.net 只读，本阶段不发送）")
         real_item.setData(MODE_REAL, Qt.UserRole)
-        real_item.setEnabled(False)
+        real_item.setEnabled(True)
         mode_model.appendRow(mock_item)
         mode_model.appendRow(real_item)
         self.api_mode.setModel(mode_model)
         self.api_mode.setCurrentIndex(0)
         form.addRow("API 模式", self.api_mode)
         self.base_url = QLineEdit()
-        self.base_url.setPlaceholderText("https://平台地址（待正式 API 文档确定）")
+        self.base_url.setPlaceholderText("https://www.hnwb.net/openapi（真实平台）或模拟平台地址")
         form.addRow("API 服务地址", self.base_url)
         key_row = QHBoxLayout()
         self.api_key = QLineEdit()
@@ -70,7 +71,7 @@ class SyncPage(QWidget):
         self.key_mask_label = QLabel("未配置")
         self.key_mask_label.setObjectName("PageSubtitle")
         form.addRow("已保存 Key（掩码）", self.key_mask_label)
-        self.auto_sync = QCheckBox("启用自动同步（模拟数据源）")
+        self.auto_sync = QCheckBox("启用自动同步")
         self.interval = QSpinBox()
         self.interval.setRange(MIN_SYNC_INTERVAL, MAX_SYNC_INTERVAL)
         self.interval.setSuffix(" 秒")
@@ -108,6 +109,11 @@ class SyncPage(QWidget):
         self.auto_sync_button = win.auto_sync_button  # 既有暂停/恢复按钮移入本页
         self.auto_sync_button.setProperty("btnKind", "secondary")
         bar.addWidget(self.auto_sync_button)
+        # TP-API-001-R1：职位消息模板配置（集中管理，不硬编码在发送代码中）
+        self.template_btn = QPushButton("职位消息模板…")
+        self.template_btn.setProperty("btnKind", "secondary")
+        self.template_btn.clicked.connect(self.edit_job_template)
+        bar.addWidget(self.template_btn)
         bar.addStretch(1)
         layout.addLayout(bar)
 
@@ -134,10 +140,11 @@ class SyncPage(QWidget):
     def refresh(self):
         try:
             config = self.win.api_config.get_config()
-            # TP-API-001：回填 API 模式（真实模式禁用，任何情况回弹到模拟）
+            # TP-API-001-R1：回填 API 模式（模拟/真实只读均可选；未配置切真实会被服务层拒绝）
             mode = config.get("api_mode", MODE_MOCK)
             idx = self.api_mode.findData(mode, Qt.UserRole)
             self.api_mode.setCurrentIndex(idx if idx >= 0 else 0)
+            self._apply_mode_texts(mode)
             self.base_url.setText(config.get("base_url") or "")
             self.api_key.setText(config.get("api_key") or "")
             self.api_key.setEchoMode(QLineEdit.Password)
@@ -149,17 +156,39 @@ class SyncPage(QWidget):
         except Exception as exc:  # TP-UI-002-08：加载失败不崩溃
             report_error(self, "同步配置加载失败", exc)
 
+    def _apply_mode_texts(self, mode):
+        """TP-API-001-R1：副标题/横幅/同步按钮文案随模式如实切换（模拟≠真实只读）。"""
+        if mode == MODE_REAL:
+            self.subtitle.setText("外部平台 API 配置与同步 · 真实平台只读模式（hnwb.net OpenAPI，本阶段不发送、不回写）")
+            self.mock_banner.setText("当前为真实平台只读模式：仅通过 GET 读取 hnwb.net 的任务/群/职位数据，"
+                                     "不创建、不修改、不删除、不回填、不发送。真实企微发送仍禁用（待发送安全验收）。"
+                                     "启用前必须先保存 API 地址与 API Key；连接验证成功前不宣称已连通。")
+            if self.sync_btn is not None:
+                self.sync_btn.setText("手动同步（真实只读）")
+        else:
+            self.subtitle.setText("外部平台 API 配置与同步 · 当前为模拟数据源（Mock），未连接外部平台")
+            self.mock_banner.setText("当前连接的是 TaskPilot 本地模拟平台，不是真实业务平台。"
+                                     "模拟平台需独立启动（python -m mock_platform），通过真实 HTTP 请求同步；"
+                                     "未配置模拟地址时使用内置示例数据（Mock）。")
+            if self.sync_btn is not None:
+                self.sync_btn.setText("手动同步（模拟）")
+
     def refresh_status(self):
         """只刷新连接状态/最近同步信息与日志（不动输入框）：
         后台同步完成时由 MainWindow 调用，避免打断用户正在编辑的配置。
-        TP-UI-002-03：完整展示七项统计（获取/新增/重复/wxid不匹配/wxid为空/格式错误/失败）。"""
+        TP-UI-002-03：完整展示七项统计（获取/新增/重复/wxid不匹配/wxid为空/格式错误/失败）。
+        TP-API-001-R1：连接状态与数据源描述按模式如实区分。"""
         try:
             config = self.win.api_config.get_config()
-            state = {"unconfigured": "未配置", "mock_only": "仅模拟（无真实接口资料）"}.get(
+            mode = config.get("api_mode", MODE_MOCK)
+            state = {"unconfigured": "未配置", "mock_only": "仅模拟（无真实接口资料）",
+                     "real_configured": "真实平台已配置（只读，未验证连接）",
+                     "connected_verified": "真实平台连接已验证（只读）"}.get(
                 config.get("connection_state"), config.get("connection_state") or "未配置")
             result = config.get("last_sync_result")
             if isinstance(result, dict):
                 # 旧版配置（0.1.6 四键）缺细分键时按 0 展示，不伪造数据
+                source_tag = "真实只读" if mode == MODE_REAL else "模拟"
                 result_text = (f"获取 {result.get('fetched', 0)} / 新增 {result.get('inserted', 0)} / "
                                f"变更 {result.get('updated', 0)} / "
                                f"重复 {result.get('duplicate_skipped', 0)} / "
@@ -167,14 +196,23 @@ class SyncPage(QWidget):
                                f"wxid为空 {result.get('wxid_empty', 0)} / "
                                f"格式错误 {result.get('format_error', 0)} / "
                                f"失败 {result.get('failed', 0)}"
-                               f"（模拟，合计跳过 {result.get('skipped', 0)}）")
+                               f"（{source_tag}，合计跳过 {result.get('skipped', 0)}）")
             else:
                 result_text = "尚未同步"
+            if mode == MODE_REAL:
+                state_note = "真实平台只读同步（hnwb.net，仅读取；连接验证以只读探测成功为准，不伪造成功）"
+            else:
+                state_note = "当前为模拟数据同步，尚未连接真实外部平台，真实接口未接入"
+            key_note = ""
+            if config.get("key_decrypt_failed"):
+                key_note = "\n密钥解密失败（可能更换了 Windows 用户或电脑）：请重新填写 API Key。"
+            elif config.get("api_key") and not config.get("key_encrypted"):
+                key_note = "\n密钥当前为明文存储（DPAPI 不可用，风险已标注）：请勿在共用电脑填写真实密钥。"
             self.status_label.setText(
-                f"连接状态：{state}（当前为模拟数据同步，尚未连接真实外部平台，真实接口未接入）\n"
+                f"连接状态：{state}（{state_note}）\n"
                 f"最近同步时间：{config.get('last_sync_at') or '尚未同步'}\n"
                 f"最近同步结果：{result_text}\n"
-                f"最近同步错误：{config.get('last_sync_error') or '无'}")
+                f"最近同步错误：{config.get('last_sync_error') or '无'}{key_note}")
             self._refresh_logs()
         except Exception as exc:
             report_error(self, "同步状态加载失败", exc)
@@ -206,16 +244,28 @@ class SyncPage(QWidget):
             return  # 上一次保存尚未结束，忽略重复点击
         self._set_actions_enabled(False)
         try:
-            self.win.api_config.save_config(self.base_url.text(), self.api_key.text())
-            # TP-API-001：保存 API 模式（真实模式服务层直接拒绝并提示）
-            self.win.api_config.set_api_mode(self.api_mode.currentData(Qt.UserRole) or MODE_MOCK)
+            saved = self.win.api_config.save_config(self.base_url.text(), self.api_key.text())
+            # TP-API-001-R1：保存 API 模式（切真实须地址+Key 齐备，服务层校验拒绝并提示）
+            mode_error = None
+            try:
+                self.win.api_config.set_api_mode(self.api_mode.currentData(Qt.UserRole) or MODE_MOCK)
+            except ValueError as exc:
+                mode_error = str(exc)  # 地址/Key 已保存，模式切换被拒绝：如实提示，不静默
             self.win.api_config.set_auto_sync_enabled(self.auto_sync.isChecked())
             self.win.settings.set_sync_interval(self.interval.value())
             self.win.apply_sync_settings()
             self.refresh()
-            QMessageBox.information(self, "配置已保存",
-                                    "API 配置已保存到本地（重启后保留），Key 已掩码展示。\n"
-                                    "提醒：当前无真实接口资料，同步仍为模拟数据源；密钥存储加密尚未实现。")
+            if saved.get("api_key") and saved.get("key_encrypted"):
+                key_note = "API Key 已通过 Windows DPAPI 加密保存（仅当前 Windows 用户可解密）。"
+            elif saved.get("api_key"):
+                key_note = ("风险提示：DPAPI 加密不可用，API Key 当前为明文保存在本地数据库。"
+                            "请勿在共用电脑填写真实密钥；界面掩码不等于加密。")
+            else:
+                key_note = "尚未填写 API Key：同步使用内置模拟示例数据。"
+            message = "API 配置已保存到本地（重启后保留），Key 已掩码展示。\n" + key_note
+            if mode_error:
+                message += "\n模式切换未生效：" + mode_error
+            QMessageBox.information(self, "配置已保存", message)
         except Exception as exc:
             report_error(self, "配置保存失败", exc)
         finally:
@@ -236,23 +286,88 @@ class SyncPage(QWidget):
             self._set_actions_enabled(True)
 
     def test_connection(self):
-        """TP-API-001：模拟模式且已保存地址+Key → 真实 HTTP 探测本地模拟平台；
-        否则保持旧行为（明确提示尚未配置真实接口，不伪造连接成功）。"""
+        """TP-API-001 / R1：按模式分发连接测试。
+
+        - 模拟模式且已保存地址+Key → 真实 HTTP 探测本地模拟平台（同步执行，超时5秒）；
+        - 真实模式 → 后台只读探测 hnwb.net（不阻塞界面；成功才升级 connected_verified）；
+        - 其余保持旧行为（明确提示尚未配置真实接口，不伪造连接成功）。"""
         try:
             config = self.win.api_config.get_config()
-            if (config.get("api_mode", MODE_MOCK) == MODE_MOCK
-                    and config.get("base_url") and config.get("api_key")):
+            mode = config.get("api_mode", MODE_MOCK)
+            if mode == MODE_REAL:
+                if not config.get("base_url") or not config.get("api_key"):
+                    result = self.win.api_config.test_real_connection()  # 未配置：不发请求
+                    QMessageBox.information(self, "真实平台连接测试（只读）", result["message"])
+                    return
+                self.win.statusBar().showMessage("真实平台只读连接探测进行中…")
+                accepted = self.win.submit_platform_query(
+                    self.win.api_config.test_real_connection, self._on_real_test_done)
+                if not accepted:
+                    return
+            elif config.get("base_url") and config.get("api_key"):
                 result = self.win.api_config.test_mock_connection()
                 title = "模拟平台连接测试（真实 HTTP，非真实业务平台）"
+                QMessageBox.information(self, title, result["message"])
             else:
                 result = self.win.api_config.test_connection()
                 title = "连接测试（未发起真实请求）"
-            QMessageBox.information(self, title, result["message"])
+                QMessageBox.information(self, title, result["message"])
         except Exception as exc:
             report_error(self, "连接测试失败", exc)
+
+    def _on_real_test_done(self, result):
+        """真实只读探测结果回调（GUI 线程）：如实展示，不伪造成功。"""
+        self.refresh_status()
+        QMessageBox.information(self, "真实平台连接测试（只读）", result.get("message") or "探测完成")
 
     def manual_sync(self):
         # 同步进行中（主窗口标记）时忽略重复点击；按钮禁用状态由主窗口统一维护
         if getattr(self.win, "_manual_sync_pending", False):
             return
         self.win.manual_sync()
+
+    # ---- TP-API-001-R1：职位消息模板配置 ----
+    def edit_job_template(self):
+        """模板集中管理：编辑→服务层校验（未知占位符拒绝）→保存重启保留。
+        模板只影响生成的消息文本；真实企微发送仍禁用。"""
+        from ...services.job_models import JobMessageBuilder, DEFAULT_JOB_MESSAGE_TEMPLATE
+        builder = JobMessageBuilder(repo=self.win.repo)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("职位消息模板（TP-API-001-R1）")
+        dlg.resize(560, 460)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(hint("可用占位符：{name} 职位名称、{salary} 薪资、{location} 地点、"
+                           "{description} 描述、{url} 详情链接、{job_id} 职位ID。\n"
+                           "缺失字段自动标注“（未提供）”，不虚构内容；多职位按模板逐一生成后拼接。"
+                           "模板仅用于生成消息文本，真实企微发送仍禁用。", "info"))
+        editor = QTextEdit()
+        editor.setPlainText(builder.get_template())
+        lay.addWidget(editor, 1)
+        btn_bar = QHBoxLayout()
+        save_btn = QPushButton("保存模板")
+        reset_btn = QPushButton("恢复默认模板")
+        reset_btn.setProperty("btnKind", "secondary")
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setProperty("btnKind", "secondary")
+        btn_bar.addWidget(save_btn)
+        btn_bar.addWidget(reset_btn)
+        btn_bar.addStretch(1)
+        btn_bar.addWidget(cancel_btn)
+        lay.addLayout(btn_bar)
+
+        def _save():
+            try:
+                builder.configure_template(editor.toPlainText())
+            except ValueError as exc:
+                QMessageBox.warning(dlg, "模板校验失败", str(exc))
+                return
+            QMessageBox.information(dlg, "模板已保存", "职位消息模板已保存（重启后保留）。")
+            dlg.accept()
+
+        def _reset():
+            editor.setPlainText(DEFAULT_JOB_MESSAGE_TEMPLATE)
+
+        save_btn.clicked.connect(_save)
+        reset_btn.clicked.connect(_reset)
+        cancel_btn.clicked.connect(dlg.reject)
+        dlg.exec()
