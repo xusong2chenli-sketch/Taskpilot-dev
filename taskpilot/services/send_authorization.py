@@ -13,8 +13,10 @@
   idempotency_key = external_task_id + "#" + attempt，供真实发送适配器
   向平台做幂等确认（见 sender.IdempotentSenderAdapter）。
 - 节点修改协调：change_node 先加 node_change_lock（此后授权一律拒绝新发送），
-  再等待活跃租约清零（在途任务安全完成）；等待超时仍未完成的在途任务
-  转 needs_review（结果不确定，宁可人工核验不冒险重发），随后才提交变更。
+  再等待活跃租约清零（在途任务安全完成）；等待超时后只把执行者已失联的
+  在途任务转 needs_review（结果不确定，宁可人工核验不冒险重发）。若仍有
+  心跳新鲜的存活执行者（TP-015-FIX01）：延长等待后仍未完成则安全取消本次
+  节点修改（删锁、配置不变）——超时不等于发送已停止，绝不强制接管。
 - 异常安全：发送抛异常/终态写入失败时释放租约（release_abandoned）；
   程序崩溃遗留的活跃租约与 sending 任务由恢复扫描接管为 needs_review。
 - 执行者存活确认与 fencing（复审 P0-2）：租约携带 heartbeat_at（发送期间
@@ -253,15 +255,14 @@ class SendAuthorizationService:
             time.sleep(self.poll_interval)
 
     def abort_inflight_to_review(self, reason: str, now_dt: Optional[datetime] = None,
-                                 timeout_seconds: Optional[int] = None,
-                                 force: bool = False) -> int:
+                                 timeout_seconds: Optional[int] = None) -> int:
         """把在途任务转 needs_review：结果不确定，等待人工核验。
 
-        复审 P0-2：默认只接管执行者已失联（心跳陈旧）的租约；心跳仍新鲜的
-        在途发送不接管（执行者存活，可能正在长耗时发送），由调用方继续等待。
-        force=True 为节点修改延长等待后的最终强制接管：跳过存活检查全部转核验，
-        同时轮换隔离令牌——旧执行者 finalize 必然失败、无法覆盖新状态；
-        物理发送可能已发出，由人工核验兜底（宁可核验不冒险重发）。
+        复审 P0-2 / TP-015-FIX01：只接管执行者已失联（心跳陈旧）的租约；
+        心跳仍新鲜的在途发送一律不接管（执行者存活，可能正在长耗时发送）。
+        超时不等于执行者已停止——不存在"强制接管"路径：执行者仍可能运行时
+        释放租约/轮换令牌等于允许重复发送。调用方（节点修改）遇存活执行者
+        应继续等待或安全放弃本次操作，而不是强行剥夺其执行保护。
         单事务逐任务：条件 UPDATE tasks（仅 sending）→执行记录 needs_review→
         租约释放（aborted）+隔离令牌轮换（旧执行者 fencing）→恢复日志。
         返回转换数量。绝不自动重新入队。"""
@@ -273,7 +274,7 @@ class SendAuthorizationService:
                 JOIN send_leases l ON l.task_id=t.id AND l.released_at IS NULL
                 WHERE t.status='sending'""").fetchall()
             for r in rows:
-                if not force and self.lease_alive(c, r["id"], now_dt, timeout):
+                if self.lease_alive(c, r["id"], now_dt, timeout):
                     continue  # 执行者心跳新鲜：不接管，继续等待安全完成
                 cur = c.execute("""UPDATE tasks SET status='needs_review', review_reason=?,
                         last_error=?, next_retry_at=NULL, claimed_at=NULL, updated_at=CURRENT_TIMESTAMP

@@ -160,8 +160,10 @@ class NodeService:
         ① 事务A 条件插入 node_change_lock（已存在→拒绝，修改互斥）；
            加锁后发送授权拒绝启动新发送（修改期间禁止新发送）。
         ② 等待活跃发送租约清零（在途任务安全完成，finalize 同事务释放租约）；
-           等待超时仍未完成的在途任务 → needs_review（结果不确定，宁可核验不冒险），
-           执行记录/租约同事务转核验并释放。
+           等待超时后只把执行者已失联（心跳陈旧）的在途任务转 needs_review。
+           TP-015-FIX01 P0-2：若仍有心跳新鲜的存活执行者，延长等待其安全完成；
+           延长等待后仍未完成 → 安全取消本次修改（抛错，except 兜底删锁，
+           配置不变）——超时不等于发送已停止，绝不强制接管存活执行者。
         ③ 事务B 单事务写新配置（version+1）+档案停用/启用+清扫不匹配
            pending/retry_wait → failed（原语义保留）+删除修改锁。
         绝不触碰已终态任务；不删除任何历史任务与发送日志。
@@ -204,14 +206,20 @@ class NodeService:
                     # 仍有在途（执行者存活或期间新租约）：延长等待其安全完成
                     waited = auth.wait_leases_drained(max(wait, auth.heartbeat_interval * 2))
                     if not waited:
-                        # 最终强制接管（force）：节点修改不得无限阻塞。fencing 轮换
-                        # 隔离令牌后旧执行者 finalize 必然失败、无法覆盖新状态；
-                        # 物理发送可能已发出，一律转人工核验兜底（宁可核验不重发）。
+                        # TP-015-FIX01 P0-2：超时不等于发送已停止。先接管期间
+                        # 新失联者；若仍有心跳新鲜的存活执行者，安全取消
+                        # 本次修改（except 兜底删锁，配置不变）——绝不强制接管
+                        # 存活执行者、绝不释放其执行保护（宁可修改失败不冒险）。
                         converted += auth.abort_inflight_to_review(
-                            f"节点修改延长等待后在途发送仍未完成（{old_wxid} → {new_wxid}），"
-                            "强制接管转人工核验（隔离令牌已轮换，旧执行者禁止写入），发送结果不确定",
-                            force=True)
-                logger.warning("节点修改：在途发送等待超时，%s 条任务转人工核验", converted)
+                            f"节点修改等待在途发送超时（{old_wxid} → {new_wxid}），执行者失联，发送结果不确定，转人工核验",
+                            now_dt=_dt.now(), timeout_seconds=timeout)
+                        if repo.active_lease_count() > 0:
+                            raise ValueError(
+                                f"节点修改已安全取消：仍有在途发送的执行者存活（{old_wxid} → {new_wxid}），"
+                                "无法确认其已停止。超时不等于发送已停止，为保护在途发送不被重复执行，"
+                                "本次修改未生效（节点配置未变化，修改锁已释放）。"
+                                "请等待在途发送安全完成后再重试修改。")
+                logger.warning("节点修改：在途发送等待超时，%s 条失联任务转人工核验", converted)
             # ③ 提交变更（单事务：配置+档案+清扫+删锁）
             with self.db.transaction() as c:
                 cur = c.execute("""UPDATE app_settings SET value=?,updated_at=CURRENT_TIMESTAMP

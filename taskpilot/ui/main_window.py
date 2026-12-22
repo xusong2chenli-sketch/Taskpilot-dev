@@ -153,7 +153,8 @@ class NodeConfigDialog(QDialog):
         confirm=QMessageBox.question(self,"确认修改节点",
             f"确定将本机节点 wxid 修改为「{values['wxid']}」吗？\n\n"
             "修改期间禁止启动新的发送；正在发送的任务将等待其安全完成，"
-            "等待超时仍无法确认结果的转入「待核验任务」等人工核验（不会自动重发）。\n"
+            "等待超时且执行者已失联的转入「待核验任务」等人工核验（不会自动重发）；"
+            "若执行者仍存活且延长等待后仍未完成，本次修改将被安全取消（配置不变，稍后可重试）。\n"
             "修改后：与新节点不匹配的待执行/等待重试任务将停止执行（置为失败，历史记录保留不删除）。",
             QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
         if confirm!=QMessageBox.Yes: return
