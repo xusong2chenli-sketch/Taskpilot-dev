@@ -55,12 +55,19 @@ def _normalize_group(raw: dict) -> dict:
 
 
 class GroupMappingService:
-    def __init__(self, repo: TaskRepository):
+    def __init__(self, repo: TaskRepository, platform: str = "hnwb"):
+        """TP-API-001-R2：外部群映射按平台命名空间隔离（用户要求 7——
+        两个平台的外部群标识分别建立映射，不能混用）。
+        hnwb 沿用旧键 external_group_mapping（既有映射零迁移兼容）；
+        其他平台用 external_group_mapping_<platform>。"""
         self.repo = repo
+        self.platform = str(platform or "hnwb").strip().lower() or "hnwb"
+        self.storage_key = (GROUP_MAPPING_KEY if self.platform == "hnwb"
+                            else f"{GROUP_MAPPING_KEY}_{self.platform}")
 
     # ---- 存储（单键 JSON，零迁移） ----
     def get_config(self) -> dict:
-        raw = self.repo.get_setting(GROUP_MAPPING_KEY)
+        raw = self.repo.get_setting(self.storage_key)
         data = {"groups": [], "labels": [], "cached_at": None,
                 "mappings": {}, "operation_log": []}
         if raw:
@@ -83,7 +90,7 @@ class GroupMappingService:
         return data
 
     def _save(self, config: dict) -> None:
-        self.repo.set_setting(GROUP_MAPPING_KEY, json.dumps(config, ensure_ascii=False))
+        self.repo.set_setting(self.storage_key, json.dumps(config, ensure_ascii=False))
 
     def _append_log(self, config: dict, operation: str, target: str,
                     from_value, to_value) -> None:

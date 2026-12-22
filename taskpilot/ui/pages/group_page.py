@@ -11,8 +11,9 @@
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QLineEdit, QCheckBox, QFormLayout, QTableWidget, QHeaderView,
-                               QTableWidgetItem, QMessageBox, QAbstractItemView)
+                               QTableWidgetItem, QMessageBox, QAbstractItemView, QComboBox)
 
+from ...services.api_config_service import PLATFORM_HNWB, PLATFORM_SXJOB, PLATFORM_LABELS
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
 from ..styles import theme
 
@@ -102,7 +103,21 @@ class GroupPage(QWidget):
         layout.addWidget(hint("真实平台任务的目标群标识（to_wxids 中的 chat_id）与本机企微群标识"
                               "不是同一体系，不能直接认定相同：只有在本区人工确认的映射才会生效，"
                               "没有映射时一律按未映射处理，绝不自动关联。外部群列表仅真实平台提供"
-                              "（只读拉取），模拟平台无此接口、不伪造数据。", "info"))
+                              "（只读拉取），模拟平台无此接口、不伪造数据。"
+                              "TP-API-001-R2：hnwb 与 sxjob 两平台的映射分别保存、不能混用；"
+                              "sxjob 当前仅开放职位列表接口，无外部群列表/标签接口（不伪造数据），"
+                              "可先按任务中记录的 chat_id 人工建立映射备用。", "info"))
+        # R2 用户要求7：两平台外部群标识映射分别建立（独立存储键）
+        ext_platform_row = QHBoxLayout()
+        ext_platform_row.addWidget(QLabel("映射所属平台"))
+        self.ext_platform_combo = QComboBox()
+        self.ext_platform_combo.addItem(PLATFORM_LABELS[PLATFORM_HNWB], PLATFORM_HNWB)
+        self.ext_platform_combo.addItem(PLATFORM_LABELS[PLATFORM_SXJOB], PLATFORM_SXJOB)
+        self.ext_platform_combo.setCurrentIndex(0)
+        self.ext_platform_combo.currentIndexChanged.connect(self._on_ext_platform_changed)
+        ext_platform_row.addWidget(self.ext_platform_combo)
+        ext_platform_row.addStretch(1)
+        layout.addLayout(ext_platform_row)
         ext_bar = QHBoxLayout()
         self.ext_fetch_btn = QPushButton("刷新外部群列表（只读）")
         self.ext_fetch_btn.clicked.connect(self.fetch_external_groups)
@@ -230,10 +245,28 @@ class GroupPage(QWidget):
         except Exception as exc:  # TP-UI-002-08：加载失败不崩溃，统一反馈
             report_error(self, "群配置加载失败", exc)
 
-    # ---- TP-API-001-R1：外部群标识映射（chat_id → 实际企微群名） ----
+    # ---- TP-API-001-R1 / R2：外部群标识映射（chat_id → 实际企微群名，按平台隔离） ----
+    def _ext_platform(self):
+        return self.ext_platform_combo.currentData() or PLATFORM_HNWB
+
+    def _ext_service(self):
+        """当前所选平台的群映射服务（hnwb 即 win.group_mapping，旧调用零变化）。"""
+        return self.win.group_mappings[self._ext_platform()]
+
+    def _on_ext_platform_changed(self, _index):
+        self._refresh_external()
+
     def _real_client_or_none(self):
-        """真实平台只读客户端；未切换真实模式或配置不齐时返回 None 并提示。"""
-        config = self.win.api_config.get_config()
+        """真实平台只读客户端；未切换真实模式或配置不齐时返回 None 并提示。
+        R2：sxjob 仅职位列表接口，无外部群列表/标签接口——如实提示，不伪造数据。"""
+        if self._ext_platform() == PLATFORM_SXJOB:
+            QMessageBox.information(
+                self, "外部群列表",
+                "sxjob.net 当前密钥仅开放职位列表接口（/openapi/job/list），"
+                "无外部群列表/群标签接口（不伪造数据）。\n"
+                "如需为 sxjob 任务建立群映射，可按任务详情中记录的外部群标识人工填写。")
+            return None
+        config = self.win.api_configs[PLATFORM_HNWB].get_config()
         if config.get("api_mode") != "real" or not config.get("base_url") or not config.get("api_key"):
             QMessageBox.information(
                 self, "外部群列表",
@@ -264,7 +297,7 @@ class GroupPage(QWidget):
                                 result.get("message") or "只读拉取失败（详见同步错误信息）")
             return
         # HnwbReadonlyClient 成功时直接返回原始响应 dict（失败经 failed 信号走 ok=False 分支）
-        outcome = self.win.group_mapping.cache_groups(result)
+        outcome = self._ext_service().cache_groups(result)
         if not outcome.get("ok"):
             QMessageBox.warning(self, "外部群列表缓存失败", "\n".join(outcome.get("errors") or ["响应结构不符"]))
             return
@@ -278,7 +311,7 @@ class GroupPage(QWidget):
             QMessageBox.warning(self, "群标签拉取失败",
                                 result.get("message") or "只读拉取失败（详见同步错误信息）")
             return
-        outcome = self.win.group_mapping.cache_labels(result)
+        outcome = self._ext_service().cache_labels(result)
         if not outcome.get("ok"):
             QMessageBox.warning(self, "群标签缓存失败", "\n".join(outcome.get("errors") or ["响应结构不符"]))
             return
@@ -286,7 +319,7 @@ class GroupPage(QWidget):
         self.win.statusBar().showMessage(f"群标签已缓存：{outcome.get('count', 0)} 个（只读）")
 
     def _refresh_external(self):
-        service = self.win.group_mapping
+        service = self._ext_service()
         config = service.get_config()
         groups = config.get("groups") or []
         labels = config.get("labels") or []
@@ -334,7 +367,7 @@ class GroupPage(QWidget):
         if not self._acquire():
             return
         try:
-            self.win.group_mapping.set_mapping(self.ext_mapping_chat.text(), self.ext_mapping_actual.text())
+            self._ext_service().set_mapping(self.ext_mapping_chat.text(), self.ext_mapping_actual.text())
             self.ext_mapping_chat.clear()
             self.ext_mapping_actual.clear()
             self.refresh()
@@ -358,7 +391,7 @@ class GroupPage(QWidget):
         if not self._acquire():
             return
         try:
-            self.win.group_mapping.remove_mapping(cid)
+            self._ext_service().remove_mapping(cid)
             self.ext_mapping_chat.clear()
             self.ext_mapping_actual.clear()
             self.refresh()

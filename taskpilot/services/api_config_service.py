@@ -6,10 +6,10 @@
 安全约定（必须遵守）：
 - API Key 只以密码形式在界面显示；日志、异常、同步结果摘要、测试报告
   一律使用掩码（mask_api_key），绝不输出原文，绝不提交 Git。
-- TP-API-001-R1：Key 落盘优先 Windows DPAPI 加密（security_store，当前
-  用户范围），key_encrypted 如实记录是否加密；DPAPI 不可用/失败时回退
-  明文并**必须向用户明示风险**，不得把 UI 掩码说成加密。旧明文配置兼容
-  读取，下次保存时自动升级为加密。
+- TP-API-001-R2：Key 落盘必须 Windows DPAPI 加密（security_store，当前
+  用户范围），fail closed——DPAPI 不可用/失败时抛 SecretStoreError 整体
+  拒绝保存，**不再明文回退**；不得把 UI 掩码说成加密。旧明文配置兼容
+  读取（unprotect_secret 对未加密值原样返回），下次保存时升级为加密。
 - test_connection() 为旧版语义（兼容既有调用/测试），永远明确提示
   "尚未配置真实接口"，不伪造成功；真实只读探测走 test_real_connection()
   （仅 GET /wxb-task/list?limit=1，绝不写入）。
@@ -40,6 +40,19 @@ API_MODE_DEFAULT = MODE_MOCK
 # TP-API-001-R1：真实平台 OpenAPI 根地址（任务书给定）
 REAL_DEFAULT_BASE_URL = "https://www.hnwb.net/openapi"
 
+# TP-API-001-R2（用户要求 1/2）：双平台独立配置。
+# hnwb 沿用旧键 api_config（既有配置/测试零迁移兼容）；
+# sxjob 独立新键 api_config_sxjob（地址/Key/模式/连接状态/同步结果互不影响）。
+PLATFORM_HNWB = "hnwb"
+PLATFORM_SXJOB = "sxjob"
+SUPPORTED_PLATFORMS = (PLATFORM_HNWB, PLATFORM_SXJOB)
+PLATFORM_CONFIG_KEYS = {PLATFORM_HNWB: API_CONFIG_KEY,
+                        PLATFORM_SXJOB: "api_config_sxjob"}
+PLATFORM_DEFAULT_BASE_URLS = {PLATFORM_HNWB: REAL_DEFAULT_BASE_URL,
+                              PLATFORM_SXJOB: "https://www.sxjob.net/openapi"}
+PLATFORM_LABELS = {PLATFORM_HNWB: "hnwb.net（任务平台）",
+                   PLATFORM_SXJOB: "sxjob.net（职位平台）"}
+
 def mask_api_key(key) -> str:
     """API Key 掩码：任何日志/展示/报告只允许出现本函数结果。"""
     text = str(key or "")
@@ -58,8 +71,15 @@ def validate_base_url(url) -> str:
     return text
 
 class ApiConfigService:
-    def __init__(self, repo: TaskRepository):
+    def __init__(self, repo: TaskRepository, platform: str = PLATFORM_HNWB):
+        """TP-API-001-R2：每平台一个服务实例（独立存储键/连接状态/同步结果）。
+        缺省 platform=hnwb 保持全部既有调用与测试语义零变化。"""
         self.repo = repo
+        self.platform = str(platform or PLATFORM_HNWB).strip().lower()
+        if self.platform not in SUPPORTED_PLATFORMS:
+            raise ValueError(f"未知平台：{platform}（支持 {SUPPORTED_PLATFORMS}）")
+        self.config_key = PLATFORM_CONFIG_KEYS[self.platform]
+        self.default_base_url = PLATFORM_DEFAULT_BASE_URLS[self.platform]
 
     def get_config(self) -> dict:
         """读取配置（缺键/坏 JSON 回退默认，不抛异常）。返回含 api_key 原文，
@@ -68,7 +88,7 @@ class ApiConfigService:
         TP-API-001-R1：存储中的 api_key 若为 DPAPI 密文（key_encrypted=True）
         在此解密回填；解密失败（换用户/换机/损坏）返回空 Key 并置
         key_decrypt_failed=True，由界面提示重新填写，绝不返回密文冒充 Key。"""
-        raw = self.repo.get_setting(API_CONFIG_KEY)
+        raw = self.repo.get_setting(self.config_key)
         data = dict(API_CONFIG_DEFAULT)
         if raw:
             try:
@@ -80,6 +100,10 @@ class ApiConfigService:
         # TP-API-001：旧库/旧配置缺新键时兜底（零迁移，不改既有键值）
         data.setdefault("api_mode", API_MODE_DEFAULT)
         data.setdefault("incremental_cursor", None)
+        # TP-API-001-R2：sxjob 无模拟服务，地址缺省给任务书给定的 OpenAPI 根
+        # （仅展示兜底，未保存 Key 前不会发起任何请求）；hnwb 行为零变化。
+        if self.platform == PLATFORM_SXJOB and not data.get("base_url"):
+            data["base_url"] = self.default_base_url
         # TP-API-001-R1：密钥加密标志与解密回填（旧明文配置 encrypted=False 原样兼容）
         data.setdefault("key_encrypted", False)
         data.setdefault("key_decrypt_failed", False)
@@ -95,19 +119,22 @@ class ApiConfigService:
 
     def _save(self, config: dict) -> None:
         """原子写回。TP-API-001-R1：get_config 返回的 api_key 是解密后明文，
-        任何写回路径都必须先经 _storage_view 重新加密，绝不把明文落盘。"""
-        self.repo.set_setting(API_CONFIG_KEY,
+        任何写回路径都必须先经 _storage_view 重新加密，绝不把明文落盘。
+        TP-API-001-R2：DPAPI 失败 fail closed——_storage_view 抛
+        SecretStoreError，本次保存整体拒绝（不产生半写状态）。"""
+        self.repo.set_setting(self.config_key,
                               json.dumps(self._storage_view(config), ensure_ascii=False))
 
     @staticmethod
     def _storage_view(config: dict) -> dict:
         """内存配置（api_key 明文）→ 落盘视图（DPAPI 密文 + key_encrypted）。
-        DPAPI 不可用/失败时如实回退明文并置 key_encrypted=False。"""
+        R2 fail closed：DPAPI 不可用/失败时抛 SecretStoreError，
+        **绝不回退明文**（R1 明文降级已废止，见 docs 豁免记录）。"""
         stored = dict(config)
         stored.pop("key_decrypt_failed", None)  # 运行时状态不落盘
         key = str(stored.get("api_key") or "")
         if key:
-            cipher, encrypted = protect_secret(key)
+            cipher, encrypted = protect_secret(key)  # 失败抛 SecretStoreError
             stored["api_key"] = cipher
             stored["key_encrypted"] = encrypted
         else:
@@ -117,16 +144,18 @@ class ApiConfigService:
 
     def save_config(self, base_url, api_key) -> dict:
         """保存 API 地址与 Key（地址校验；Key 可空=未配置同步）。
-        TP-API-001-R1：Key 优先 DPAPI 加密落盘；加密失败回退明文并保留
-        key_encrypted=False 供界面明示风险。日志只记录掩码。"""
+        TP-API-001-R2：Key 必须 DPAPI 加密落盘（fail closed）——加密不可用/
+        失败抛 SecretStoreError 整体拒绝保存，不再明文回退。日志只记录掩码。"""
         url = validate_base_url(base_url)
         key = str(api_key or "").strip()
         config = self.get_config()
         config["base_url"] = url
         config["api_key"] = key
         if url and key:
+            # sxjob 无模拟服务：配置齐备即真实只读（未探测）
             config["connection_state"] = (STATE_REAL_CONFIGURED
-                                          if config.get("api_mode") == MODE_REAL
+                                          if (config.get("api_mode") == MODE_REAL
+                                              or self.platform == PLATFORM_SXJOB)
                                           else STATE_MOCK_ONLY)
         else:
             config["connection_state"] = STATE_UNCONFIGURED
@@ -226,6 +255,10 @@ class ApiConfigService:
             "failed": summary.get("failed", 0),
             "updated": summary.get("updated", 0),
             "simulated": summary.get("simulated", True),
+            # TP-API-001-R2 新增统计（缺省 0，旧摘要/旧测试零变化）
+            "inserted_paused": summary.get("inserted_paused", 0),
+            "skipped_detail_error": summary.get("skipped_detail_error", 0),
+            "skipped_unsupported_type": summary.get("skipped_unsupported_type", 0),
         }
         config["last_sync_error"] = str(error) if error else None
         self._save(config)
@@ -284,19 +317,29 @@ class ApiConfigService:
         api_key = str(config.get("api_key") or "").strip()
         if not base_url or not api_key:
             message = ("真实平台未配置：请先填写 API 地址与 API Key"
-                       "（OpenAPI 根地址 %s）。" % REAL_DEFAULT_BASE_URL)
+                       "（%s OpenAPI 根地址 %s）。"
+                       % (PLATFORM_LABELS[self.platform], self.default_base_url))
             logger.info("真实平台连接测试：%s", message)
-            return {"ok": False, "message": message, "simulated": False}
-        from ..adapters.real_api_adapter import HnwbReadonlyClient
+            return {"ok": False, "message": message, "simulated": False,
+                    "platform": self.platform}
+        # R2：按平台选择只读客户端（sxjob 仅职位列表探测；hnwb 任务列表探测）
+        if self.platform == PLATFORM_SXJOB:
+            from ..adapters.sxjob_api_adapter import SxjobReadonlyClient
+            client_cls = SxjobReadonlyClient
+        else:
+            from ..adapters.real_api_adapter import HnwbReadonlyClient
+            client_cls = HnwbReadonlyClient
         try:
-            client = HnwbReadonlyClient(base_url, api_key, timeout=5)
+            client = client_cls(base_url, api_key, timeout=5)
             result = client.health_check()
         except Exception as e:
             logger.error("真实平台连接测试异常：%s", e)
             result = {"ok": False, "simulated": False,
                       "message": "真实平台连接测试失败：%s（请确认地址可达、API Key 正确）" % e}
+        result["platform"] = self.platform
         if result.get("ok"):
             config["connection_state"] = STATE_CONNECTED_VERIFIED
             self._save(config)
-        logger.info("真实平台连接测试：ok=%s Key=%s", result.get("ok"), mask_api_key(api_key))
+        logger.info("真实平台连接测试（%s）：ok=%s Key=%s",
+                    self.platform, result.get("ok"), mask_api_key(api_key))
         return result

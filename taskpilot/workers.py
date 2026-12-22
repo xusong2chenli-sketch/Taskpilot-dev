@@ -62,9 +62,14 @@ class SyncWorker(QObject):
     failed = Signal(str)
     skipped = Signal()        # 防重叠：上一次同步未结束时跳过
 
-    def __init__(self, sync_service):
+    def __init__(self, sync_service, extra_services=None):
+        """TP-API-001-R2（用户要求8）：extra_services 为 {平台名: SyncService}
+        附加平台；每轮先跑主服务再按注册顺序跑附加平台，同一线程串行执行
+        （不新增线程）。任一平台异常/失败只记入该平台结果，不中断其余平台。
+        缺省 extra_services=None 时行为与旧版完全一致（结果仍为主服务 dict）。"""
         super().__init__()
         self.sync = sync_service
+        self.extra_services = dict(extra_services or {})
         self._busy = False
         self._stopping = False  # 0.1.3：置位后不再接受新的同步任务
 
@@ -83,7 +88,22 @@ class SyncWorker(QObject):
         self._busy = True
         try:
             result = self.sync.sync_now()
-            self.finished.emit(result)
+            if not self.extra_services:
+                self.finished.emit(result)  # 旧语义零变化
+                return
+            # R2：逐平台隔离——单平台故障不得影响其余平台正常同步
+            platforms = {None: result}
+            for name, svc in self.extra_services.items():
+                if self._stopping:
+                    break  # 关闭流程已启动：不再发起新的平台同步
+                try:
+                    platforms[name] = svc.sync_now()
+                except NotImplementedError:
+                    continue  # 未配置数据源：占位语义，不计为故障
+                except Exception as e:
+                    logger.exception("后台同步执行异常（平台 %s，其余平台继续）", name)
+                    platforms[name] = {"error": str(e), "failed": 1}
+            self.finished.emit({"multi": True, "platforms": platforms})
         except Exception as e:
             logger.exception("后台同步执行异常")
             self.failed.emit(str(e))

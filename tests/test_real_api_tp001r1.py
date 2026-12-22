@@ -57,15 +57,21 @@ FUTURE = "2099-01-01T09:00:00"
 
 
 def make_task_record(ext_id, wxid=DEMO_NODE, status="pending", **overrides):
-    """真实平台任务列表原始记录（字段名按任务书 §二.1，虚构数据）。"""
+    """真实平台任务列表原始记录（虚构数据）。
+
+    R2 豁免调整（依据 TP-API-001-R2 §二/§五，见 docs 豁免记录）：
+    - 列表**不含 message 字段**（禁止假设列表存在消息，R2 §二）；
+    - 发送时间字段为 push_start_at（R2 §五.1；旧 send_time 为臆造键名）；
+    - type=1 群任务（R2 §三）。消息由详情 messages/职位链路生成。
+    """
     raw = {"id": ext_id, "title": f"R1演示任务{ext_id}", "wxid": wxid,
-           "task_type": "job_send", "source": "openapi", "create_source": "web",
+           "type": 1, "task_type": "job_send", "source": "openapi",
+           "create_source": "web",
            "status": status, "to_wxids": ["wrR1ChatA", "wrR1ChatB"],
-           "send_time": "2099-01-01T09:00:00+08:00",
+           "push_start_at": "2099-01-01T09:00:00+08:00",
            "created_at": "2026-12-01T10:00:00+08:00",
            "updated_at": "2026-12-01T10:00:00+08:00",
-           "success_count": 0, "fail_count": 0,
-           "message": "R1 演示消息内容（虚构）"}
+           "success_count": 0, "fail_count": 0}
     raw.update(overrides)
     return raw
 
@@ -230,7 +236,16 @@ class RealApiStubBase(unittest.TestCase):
         self.tmp.cleanup()
 
     def make_adapter(self, page_limit=20):
-        return RealApiAdapter(self.base, TEST_KEY, timeout=5, page_limit=page_limit)
+        # R2：注入 repo（群映射/职位快照）；detail_interval=0 测试免请求间隔等待
+        return RealApiAdapter(self.base, TEST_KEY, timeout=5, page_limit=page_limit,
+                              repo=self.repo, detail_interval=0)
+
+    def seed_task_details(self, ext_ids, job_ids=("2286",)):
+        """R2：为列表任务注册详情与职位桩（消息经职位链路真实生成，不臆造）。"""
+        for ext_id in ext_ids:
+            self.state.details[ext_id] = make_detail(ext_id, job_ids=list(job_ids))
+        for job_id in job_ids:
+            self.state.jobs.setdefault(job_id, make_job(job_id))
 
     def make_sync(self, adapter=None):
         return SyncService(self.repo, adapter=adapter or self.make_adapter(),
@@ -377,13 +392,19 @@ class TaskListMappingTests(RealApiStubBase):
     def test_list_parse_and_field_mapping(self):
         raw = make_task_record("R1-MAP-1", success_count=3, fail_count=1)
         self.state.tasks = [raw]
+        self.seed_task_details(["R1-MAP-1"])  # R2：消息来自详情职位链路
         records = self.make_adapter().fetch_tasks()
         self.assertEqual(len(records), 1)
         rec = records[0]
         self.assertEqual(rec["external_task_id"], "R1-MAP-1")
         self.assertEqual(rec["title"], raw["title"])
         self.assertEqual(rec["wxid"], DEMO_NODE)
-        self.assertEqual(rec["group_name"], "wrR1ChatA")  # to_wxids 首个标识（线索，非等同）
+        # R2 豁免：未映射群绝不进 group_name（旧断言取首个标识已废止）
+        self.assertEqual(rec["group_name"], "")
+        self.assertEqual(rec["to_wxids_list"], ["wrR1ChatA", "wrR1ChatB"])
+        self.assertIn("未映射", rec["force_paused_reason"])
+        # R2：消息由职位链路生成，绝不取自列表
+        self.assertIn("演示职位2286", rec["message"])
         self.assertEqual(rec["source"], "api")
         # ExternalTask.to_record() 约定：external_created/updated_at → created_at/updated_at
         self.assertEqual(rec["created_at"], raw["created_at"])
@@ -391,11 +412,12 @@ class TaskListMappingTests(RealApiStubBase):
         self.assertIn("raw", rec)
         self.assertEqual(rec["raw"]["to_wxids"], ["wrR1ChatA", "wrR1ChatB"])
         self.assertEqual(rec["raw"]["success_count"], 3)  # 其他原始字段保留
-        # send_time 带时区 → 本地 naive
+        # push_start_at 带时区 → 本地 naive
         self.assertRegex(rec["scheduled_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
 
     def test_pagination_aggregation(self):
         self.state.tasks = [make_task_record(f"R1-PAGE-{i}") for i in range(5)]
+        self.seed_task_details([f"R1-PAGE-{i}" for i in range(5)])
         adapter = self.make_adapter(page_limit=2)
         records = adapter.fetch_tasks()
         self.assertEqual(len(records), 5)
@@ -409,11 +431,14 @@ class TaskListMappingTests(RealApiStubBase):
 
     def test_null_wxid_kept_none(self):
         self.state.tasks = [make_task_record("R1-NULL-1", wxid=None)]
+        self.seed_task_details(["R1-NULL-1"])
         records = self.make_adapter().fetch_tasks()
-        self.assertIsNone(records[0]["wxid"])  # NULL 语义保留，引擎拒绝
+        # R2：详情不得把列表 NULL wxid 回填成可执行值（NULL 语义保留，引擎拒绝）
+        self.assertIsNone(records[0]["wxid"])
 
     def test_non_dict_item_not_drop_batch(self):
         self.state.tasks = [make_task_record("R1-OK-1"), "坏记录"]
+        self.seed_task_details(["R1-OK-1"])
         records = self.make_adapter().fetch_tasks()
         self.assertEqual(len(records), 2)
         self.assertEqual(records[1], {})  # 单条异常不丢批，引擎记格式错误
@@ -422,6 +447,7 @@ class TaskListMappingTests(RealApiStubBase):
         adapter = self.make_adapter()
         self.assertFalse(adapter.supports_incremental)
         self.state.tasks = [make_task_record("R1-INC-1")]
+        self.seed_task_details(["R1-INC-1"])
         adapter.fetch_tasks()
         self.assertIsNone(adapter.last_max_updated_at)  # 增量规则未验证不推游标
 
@@ -443,6 +469,7 @@ class TaskListMappingTests(RealApiStubBase):
 class SyncEngineRealTests(RealApiStubBase):
     def test_sync_now_real_inserts_and_stats(self):
         self.state.tasks = [make_task_record("R1-SYNC-1")]
+        self.seed_task_details(["R1-SYNC-1"])
         sync = self.make_sync()
         result = sync.sync_now()
         self.assertEqual(result["inserted"], 1)
@@ -450,10 +477,13 @@ class SyncEngineRealTests(RealApiStubBase):
         self.assertFalse(result["simulated"])  # 真实适配器不标模拟
         row = self.repo.find_external("R1-SYNC-1")
         self.assertIsNotNone(row)
-        self.assertEqual(row["status"], "pending")
+        # R2 豁免：双群未映射 → paused 待处理（不可调度），不再直接 pending
+        self.assertEqual(row["status"], "paused")
+        self.assertEqual(result["inserted_paused"], 1)
 
     def test_wxid_mismatch_rejected(self):
         self.state.tasks = [make_task_record("R1-WX-1", wxid="wxid_other_node")]
+        self.seed_task_details(["R1-WX-1"])
         result = self.make_sync().sync_now()
         self.assertEqual(result["inserted"], 0)
         self.assertEqual(result["skipped_wxid_mismatch"], 1)
@@ -463,12 +493,14 @@ class SyncEngineRealTests(RealApiStubBase):
         self.state.tasks = [make_task_record("R1-WXE-1", wxid=""),
                             make_task_record("R1-WXN-1", wxid=None),
                             make_task_record("R1-WXS-1", wxid="   ")]
+        self.seed_task_details(["R1-WXE-1", "R1-WXN-1", "R1-WXS-1"])
         result = self.make_sync().sync_now()
         self.assertEqual(result["inserted"], 0)
         self.assertEqual(result["skipped_wxid_empty"], 3)
 
     def test_duplicate_dedup(self):
         self.state.tasks = [make_task_record("R1-DUP-1")]
+        self.seed_task_details(["R1-DUP-1"])
         sync = self.make_sync()
         first = sync.sync_now()
         second = sync.sync_now()
@@ -478,6 +510,7 @@ class SyncEngineRealTests(RealApiStubBase):
 
     def test_unknown_external_status_paused(self):
         self.state.tasks = [make_task_record("R1-ST-1", status="some_unknown_state")]
+        self.seed_task_details(["R1-ST-1"])
         self.make_sync().sync_now()
         row = self.repo.find_external("R1-ST-1")
         self.assertEqual(row["status"], "paused")  # 保守映射：未知→paused 不执行
@@ -486,6 +519,7 @@ class SyncEngineRealTests(RealApiStubBase):
     def test_known_status_mapping(self):
         self.state.tasks = [make_task_record("R1-ST-2", status="completed"),
                             make_task_record("R1-ST-3", status="cancelled")]
+        self.seed_task_details(["R1-ST-2", "R1-ST-3"])
         self.make_sync().sync_now()
         self.assertEqual(self.repo.find_external("R1-ST-2")["status"], "completed")
         self.assertEqual(self.repo.find_external("R1-ST-3")["status"], "cancelled")
@@ -493,6 +527,7 @@ class SyncEngineRealTests(RealApiStubBase):
     def test_raw_redacted_no_credentials(self):
         self.state.tasks = [make_task_record("R1-RED-1", api_key="SHOULD-NOT-STORE",
                                              token="SHOULD-NOT-STORE-T")]
+        self.seed_task_details(["R1-RED-1"])
         self.make_sync().sync_now()
         meta = self.repo.get_external_meta("R1-RED-1")
         self.assertIsNotNone(meta)
@@ -501,15 +536,28 @@ class SyncEngineRealTests(RealApiStubBase):
         self.assertNotIn("token", meta["raw_json"])
         self.assertIn("已移除凭据类字段", meta["redact_note"])
 
-    def test_missing_group_or_message_format_error(self):
-        self.state.tasks = [make_task_record("R1-FMT-1", message=""),
+    def test_missing_group_or_message_pending_paused(self):
+        """R2 豁免重写（原 test_missing_group_or_message_format_error）：
+        列表本无 message 字段；缺目标群/缺消息不再按格式错误拒收，
+        而是 paused 待处理入库并明确记录原因（R2 §二/§三），绝不进入调度。"""
+        self.state.tasks = [make_task_record("R1-FMT-1", to_wxids=[]),
                             make_task_record("R1-FMT-2", to_wxids=[])]
+        self.seed_task_details(["R1-FMT-1", "R1-FMT-2"])
+        # R1-FMT-2 详情无职位 → 消息生成失败同样安全暂停，不伪造消息
+        self.state.details["R1-FMT-2"] = make_detail(
+            "R1-FMT-2", messages=json.dumps({"text": "无职位内容（虚构）"}))
         result = self.make_sync().sync_now()
-        self.assertEqual(result["inserted"], 0)
-        self.assertEqual(result["skipped_format"], 2)
+        self.assertEqual(result["inserted"], 2)
+        self.assertEqual(result["inserted_paused"], 2)
+        self.assertEqual(result["skipped_format"], 0)
+        for ext_id in ("R1-FMT-1", "R1-FMT-2"):
+            row = self.repo.find_external(ext_id)
+            self.assertEqual(row["status"], "paused")
+            self.assertTrue(row.get("sync_error"))
 
     def test_network_failure_keeps_existing_tasks(self):
         self.state.tasks = [make_task_record("R1-KEEP-1")]
+        self.seed_task_details(["R1-KEEP-1"])
         sync = self.make_sync()
         sync.sync_now()
         self.httpd.shutdown()
@@ -594,11 +642,16 @@ class GroupEndpointsTests(RealApiStubBase):
             service.remove_mapping("wrR1ChatA")  # 不存在明确报错
 
     def test_to_wxids_not_auto_equated_in_sync(self):
-        """to_wxids 群标识进 group_name 线索，但绝不自动当作本机企微群名。"""
+        """R2 豁免：外部群标识绝不进 group_name（旧断言"线索保留"已废止）。
+        未映射 → 待处理暂停；外部标识完整保留在快照 raw 供人工映射。"""
         self.state.tasks = [make_task_record("R1-GROUP-1")]
+        self.seed_task_details(["R1-GROUP-1"])
         self.make_sync().sync_now()
         row = self.repo.find_external("R1-GROUP-1")
-        self.assertEqual(row["group_name"], "wrR1ChatA")  # 原样保留外部标识
+        self.assertEqual(row["group_name"], "")  # 绝不自动等同本机企微群名
+        self.assertEqual(row["status"], "paused")
+        meta = self.repo.get_external_meta("R1-GROUP-1")
+        self.assertIn("wrR1ChatA", meta["raw_json"])  # 外部标识保留供人工映射
         service = GroupMappingService(self.repo)
         self.assertEqual(service.resolve_chat_id("wrR1ChatA"), (None, "unmapped"))
 

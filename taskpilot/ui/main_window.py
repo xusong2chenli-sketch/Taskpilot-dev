@@ -14,7 +14,8 @@ from ..services.settings_service import SettingsService,MIN_SYNC_INTERVAL,MAX_SY
 from ..services.account_service import AccountService,AccountRepository
 from ..services.node_service import NodeService
 from ..services.review_service import ReviewService
-from ..services.api_config_service import ApiConfigService
+from ..services.api_config_service import ApiConfigService,PLATFORM_HNWB,PLATFORM_SXJOB,SUPPORTED_PLATFORMS,PLATFORM_LABELS
+from ..adapters.sxjob_api_adapter import SxjobApiAdapter,SxjobReadonlyClient  # TP-API-001-R2：sxjob 职位列表只读
 from ..services.task_group_service import TaskGroupService
 from ..services.group_mapping_service import GroupMappingService  # TP-API-001-R1：外部群标识映射
 from ..services.job_info_service import JobInfoService  # TP-API-001-R1：职位消息
@@ -510,16 +511,29 @@ class MainWindow(QMainWindow):
         self.scheduler=TaskScheduler(repo,account_service=self.account_service,settings=self.settings,
                                      node_service=self.node_service)
         # 0.1.6：外部平台 API 配置与 API 任务群配置（本地持久化，重启保留）
-        self.api_config=ApiConfigService(repo)
+        # TP-API-001-R2（用户要求1/2/7）：双平台独立配置/连接状态/群映射命名空间。
+        # self.api_config / self.group_mapping 保持指向 hnwb（既有调用与测试零变化）。
+        self.api_configs={PLATFORM_HNWB:ApiConfigService(repo,PLATFORM_HNWB),
+                          PLATFORM_SXJOB:ApiConfigService(repo,PLATFORM_SXJOB)}
+        self.api_config=self.api_configs[PLATFORM_HNWB]
         self.task_group=TaskGroupService(repo)
         # TP-API-001-R1：外部群标识（chat_id）映射与群列表/标签缓存服务
-        self.group_mapping=GroupMappingService(repo)
+        # R2：两平台外部群映射分别存储（external_group_mapping[_sxjob]），不能混用
+        self.group_mappings={p:GroupMappingService(repo,p) for p in SUPPORTED_PLATFORMS}
+        self.group_mapping=self.group_mappings[PLATFORM_HNWB]
         # TP-API-001 / R1：按 API 配置选择数据源——模拟模式配置地址+Key 用
         # HttpMockApiAdapter；真实模式配置地址+Key 用 RealApiAdapter（只读）；
         # 否则回退内置 MockTaskAdapter（示例数据，不连接任何外部平台）。
+        # R2：每平台独立 SyncService；sxjob 未配置时 adapter=None（不回落模拟数据冒充）。
         self.sync=SyncService(repo, adapter=self._build_sync_adapter(), node_service=self.node_service,
                               api_config=self.api_config, task_group=self.task_group)
+        self.sync_services={PLATFORM_HNWB:self.sync,
+                            PLATFORM_SXJOB:SyncService(repo,adapter=self._build_sync_adapter(PLATFORM_SXJOB),
+                                                       node_service=self.node_service,
+                                                       api_config=self.api_configs[PLATFORM_SXJOB],
+                                                       task_group=self.task_group)}
         self._sync_adapter_sig=self._sync_adapter_signature()
+        self._sync_adapter_sigs={PLATFORM_SXJOB:self._sync_adapter_signature(PLATFORM_SXJOB)}
         self._last_sync_summary="尚未同步"; self._last_schedule_summary="尚未运行"
         self._manual_sync_pending=False
         self.setWindowTitle(f"TaskPilot - 开发测试版 {APP_VERSION}"); self.resize(1280,800)
@@ -536,7 +550,8 @@ class MainWindow(QMainWindow):
         self.external_search=QLineEdit(); self.external_search.setPlaceholderText("按任务标题/外部编号搜索")
         self.external_search.textChanged.connect(self.refresh)
         # 0.1.6：前 8 列列序保持不变（兼容既有界面约定），追加外部任务展示列
-        self.table=QTableWidget(0,12); self.table.setHorizontalHeaderLabels(["ID","账号 wxid","群名称","消息内容","计划时间","状态","重试次数","来源","显示名称","外部任务ID","同步时间","外部状态"]); self.table.setSelectionBehavior(QTableWidget.SelectRows); self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        # R2 用户要求3：追加第13列「平台来源」（前12列列序/内容零变化）
+        self.table=QTableWidget(0,13); self.table.setHorizontalHeaderLabels(["ID","账号 wxid","群名称","消息内容","计划时间","状态","重试次数","来源","显示名称","外部任务ID","同步时间","外部状态","平台来源"]); self.table.setSelectionBehavior(QTableWidget.SelectRows); self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
         self.sync_status=QLabel(); self.schedule_status=QLabel()
         # ---- TP-UI-001 统一壳：左侧导航 + 顶部状态栏 + 中央页面堆栈 ----
@@ -569,7 +584,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0,self._check_node_on_startup)
         # 后台线程：调度与同步各一个常驻 QThread worker，GUI 只发触发信号、经队列信号收结果
         self.scheduler_worker=SchedulerWorker(self.scheduler)
-        self.sync_worker=SyncWorker(self.sync)
+        # R2 用户要求8：附加平台在同一 worker 线程串行执行，单平台故障不影响其余平台
+        self.sync_worker=SyncWorker(self.sync,extra_services={PLATFORM_SXJOB:self.sync_services[PLATFORM_SXJOB]})
         self.scheduler_runner=BackgroundRunner(self.scheduler_worker,self)
         self.sync_runner=BackgroundRunner(self.sync_worker,self)
         self.trigger_schedule.connect(self.scheduler_worker.run_once)
@@ -597,7 +613,11 @@ class MainWindow(QMainWindow):
         # 0.1.6：按 API 配置中的自动同步开关决定启动/暂停（默认启用，保持旧行为）
         self.sync_timer=QTimer(self); self.sync_timer.setInterval(self.settings.get_sync_interval()*1000)
         self.sync_timer.timeout.connect(self.trigger_sync.emit)
-        if self.api_config.get_config().get("auto_sync_enabled",True): self.sync_timer.start()
+        _sx_cfg=self.api_configs[PLATFORM_SXJOB].get_config()
+        if (self.api_config.get_config().get("auto_sync_enabled",True)
+                or (_sx_cfg.get("auto_sync_enabled",False)
+                    and self.sync_services[PLATFORM_SXJOB].adapter is not None)):
+            self.sync_timer.start()
         self._update_auto_sync_button()
         self.refresh()
         self.dashboard_page.refresh()
@@ -606,11 +626,18 @@ class MainWindow(QMainWindow):
     def _set_sync_summary(self,text): self._last_sync_summary=text; self._update_status_labels()
     def _set_schedule_summary(self,text): self._last_schedule_summary=text; self._update_status_labels()
     def _sync_source_text(self):
-        """TP-API-001-R1：数据源描述按当前适配器如实区分（模拟≠真实）。"""
+        """TP-API-001-R1/R2：数据源描述按各平台适配器如实区分（模拟≠真实）。"""
+        parts=[]
         adapter=getattr(self.sync,"adapter",None)
         if adapter is not None and not getattr(adapter,"simulated",True):
-            return "真实平台只读数据源（hnwb.net，本阶段不发送）"
-        return "模拟数据源"
+            parts.append("真实只读 hnwb.net")
+        else:
+            parts.append("模拟数据源")
+        sx=getattr(self.sync_services.get(PLATFORM_SXJOB),"adapter",None) if getattr(self,"sync_services",None) else None
+        if sx is not None:
+            parts.append("真实只读 sxjob.net")
+        text=" + ".join(parts)
+        return text+"（本阶段不发送）" if len(parts)>1 else text
     def _update_status_labels(self):
         self.sync_status.setText(f"同步状态：{self._last_sync_summary}（间隔 {self.settings.get_sync_interval()} 秒，{self._sync_source_text()}）")
         self.schedule_status.setText(f"调度状态：{self._last_schedule_summary}（每 5 秒后台扫描，模拟发送）")
@@ -658,6 +685,16 @@ class MainWindow(QMainWindow):
         self._set_schedule_summary(f"执行异常：{message}")
         self.statusBar().showMessage(f"调度异常：{message}")
     def on_sync_done(self,result):
+        # TP-API-001-R2：多平台结果（worker 聚合 dict）→ 分平台展示，互不影响；
+        # 仅 hnwb 一个平台参与（sxjob 未配置被跳过）时拆回落回旧单平台展示路径，
+        # 保持既有界面行为与测试断言零变化。
+        if result.get("multi"):
+            platforms=result.get("platforms") or {}
+            if list(platforms.keys())==[None]:
+                result=platforms[None]
+            else:
+                self._on_multi_sync_done(platforms)
+                return
         if result.get("busy"):
             self._set_sync_summary("已有同步进行中，本次跳过（不重复启动）")
             self._set_sync_btn_enabled(True)  # TP-UI-002：跳过分支也要恢复按钮，防永久禁用
@@ -705,6 +742,42 @@ class MainWindow(QMainWindow):
         if self._manual_sync_pending:
             self._manual_sync_pending=False
             QMessageBox.information(self,"模拟同步","已有同步任务正在进行，本次手动同步跳过（同一时间不重复启动）。")
+
+    def _on_multi_sync_done(self,platforms):
+        """TP-API-001-R2：双平台同步结果分别展示（用户要求2/8）。
+        单平台异常/失败只在该平台条目内如实标注，不影响其余平台结果展示。"""
+        self._set_sync_btn_enabled(True)
+        parts=[]; lines=[]; need_refresh=False
+        for name,res in platforms.items():
+            svc=self.sync if name is None else self.sync_services.get(name)
+            adapter=getattr(svc,"adapter",None)
+            is_real=adapter is not None and not getattr(adapter,"simulated",True)
+            label=(PLATFORM_LABELS.get(name) if name else ("hnwb.net（任务平台）" if is_real else "模拟平台"))
+            if res.get("busy"):
+                parts.append(f"[{label}] 已有同步进行中，本次跳过")
+                lines.append(f"{label}：已有同步进行中，本次跳过（不重复启动）")
+                continue
+            if res.get("error"):
+                parts.append(f"[{label}] 执行异常：{res['error']}")
+                lines.append(f"{label}：执行异常 {res['error']}（其余平台不受影响）")
+                continue
+            tag="[真实只读]" if is_real else "[模拟]"
+            parts.append(f"{tag}{label} 获取 {res.get('fetched',0)}，新增 {res.get('inserted',0)}，"
+                         f"变更 {res.get('updated',0)}，跳过 {res.get('skipped',0)}，失败 {res.get('failed',0)}")
+            lines.append(f"{label}（{'真实只读，不发送、不回写' if is_real else '模拟'}）：获取 {res.get('fetched',0)}，"
+                         f"新增 {res.get('inserted',0)}，变更 {res.get('updated',0)}，跳过 {res.get('skipped',0)}，"
+                         f"失败 {res.get('failed',0)}")
+            if res.get("inserted") or res.get("updated") or res.get("status_changes"): need_refresh=True
+        summary="；".join(parts) or "本轮无同步结果"
+        self._set_sync_summary(summary); self.statusBar().showMessage(summary)
+        if need_refresh: self.refresh()
+        if getattr(self,"stack",None) is not None and self.stack.currentWidget() is self.sync_page:
+            self.sync_page.refresh_status()
+        if self._manual_sync_pending:
+            self._manual_sync_pending=False
+            QMessageBox.information(self,"同步结果（分平台）",
+                "本轮按平台分别同步：一个平台故障不影响另一个平台；真实平台仅读取数据，不发送、不回写。\n"
+                +"（未配置数据源的平台本轮未同步）\n"+"\n".join(lines))
 
     # ---- TP-API-001-R1：平台只读查询（连接探测/群列表/职位消息）----
     def submit_platform_query(self,fn,handler)->bool:
@@ -790,34 +863,54 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
         self.sidebar.set_current(key)
         page.refresh()
-    def _build_sync_adapter(self):
-        """TP-API-001 / R1：按 API 配置构建同步数据源。
+    def _build_sync_adapter(self,platform=PLATFORM_HNWB):
+        """TP-API-001 / R1 / R2：按平台 API 配置构建同步数据源（用户要求1/5/8）。
 
-        - 真实模式且地址+Key 齐备 → RealApiAdapter（hnwb.net 只读 GET）；
+        hnwb：
+        - 真实模式且地址+Key 齐备 → RealApiAdapter（hnwb.net 只读 GET，接入
+          人工群映射与详情链路）；
         - 模拟模式且地址+Key 齐备 → HttpMockApiAdapter（真实 HTTP 访问独立
           模拟平台服务）；
         - 否则回退内置 MockTaskAdapter（示例数据）。
-        两种适配器输出统一 ExternalTask 标准对象，UI/调度器不感知差异。"""
-        config=self.api_config.get_config()
+        sxjob：
+        - 地址+Key 齐备 → SxjobApiAdapter（sxjob.net 仅 /job/list 只读）；
+        - 未配置 → None（该平台本轮跳过，绝不回落模拟数据冒充真实平台）。
+        所有适配器输出统一 ExternalTask 标准对象，UI/调度器不感知差异。"""
+        config=self.api_configs[platform].get_config()
+        if platform==PLATFORM_SXJOB:
+            if config.get("base_url") and config.get("api_key"):
+                return SxjobApiAdapter(config["base_url"],config["api_key"],
+                                       repo=self.repo,node_service=self.node_service)
+            return None
         mode=config.get("api_mode","mock")
         if config.get("base_url") and config.get("api_key"):
             if mode=="real":
-                return RealApiAdapter(config["base_url"],config["api_key"])
+                return RealApiAdapter(config["base_url"],config["api_key"],
+                                      repo=self.repo,group_mapping=self.group_mappings[PLATFORM_HNWB])
             return HttpMockApiAdapter(config["base_url"],config["api_key"])
         return MockTaskAdapter()
-    def _sync_adapter_signature(self):
-        config=self.api_config.get_config()
+    def _sync_adapter_signature(self,platform=PLATFORM_HNWB):
+        config=self.api_configs[platform].get_config()
         return (config.get("api_mode","mock"),config.get("base_url",""),config.get("api_key",""))
     def apply_sync_settings(self):
         """按当前配置应用同步间隔与自动同步启停（同步页保存/外部平台配置共用）。
-        TP-API-001：配置变化时重建同步适配器（SyncWorker 持 sync 引用，替换属性即可）。"""
+        TP-API-001：配置变化时重建同步适配器（SyncWorker 持 sync 引用，替换属性即可）。
+        R2：两平台签名分别检查、分别重建；sxjob 已配置且开启自动同步时同样驱动定时器
+        （同一 worker 线程串行执行，未配置平台自动跳过）。"""
         config=self.api_config.get_config()
         signature=self._sync_adapter_signature()
         if signature!=getattr(self,"_sync_adapter_sig",None):
             self.sync.adapter=self._build_sync_adapter()
             self._sync_adapter_sig=signature
+        sx_sig=self._sync_adapter_signature(PLATFORM_SXJOB)
+        if sx_sig!=self._sync_adapter_sigs.get(PLATFORM_SXJOB):
+            self.sync_services[PLATFORM_SXJOB].adapter=self._build_sync_adapter(PLATFORM_SXJOB)
+            self._sync_adapter_sigs[PLATFORM_SXJOB]=sx_sig
         self.sync_timer.setInterval(self.settings.get_sync_interval()*1000)
-        if config.get("auto_sync_enabled",True):
+        sx_config=self.api_configs[PLATFORM_SXJOB].get_config()
+        sx_active=(sx_config.get("auto_sync_enabled",False)
+                   and self.sync_services[PLATFORM_SXJOB].adapter is not None)
+        if config.get("auto_sync_enabled",True) or sx_active:
             if not self.sync_timer.isActive(): self.sync_timer.start()
         else:
             self.sync_timer.stop()
@@ -902,8 +995,12 @@ class MainWindow(QMainWindow):
                 self.table.setItem(i,j,QTableWidgetItem(text))
             # 0.1.6 追加列：显示名称（API编号_标题，不替代外部编号）/外部ID/同步时间/外部状态
             display=task_display_name(row.get("external_task_id"),row.get("title")) or "-"
+            # R2 用户要求3：平台来源——sxjob 跨平台去重键带 "sxjob:" 前缀；
+            # hnwb 沿用裸外部编号（旧记录零变化）；本地任务无外部编号。
+            ext_id=str(row.get("external_task_id") or "")
+            platform_src=("sxjob" if ext_id.startswith("sxjob:") else ("hnwb" if ext_id else "-"))
             extra=[display,row.get("external_task_id") or "-",row.get("synced_at") or "-",
-                   row.get("external_status") or "-"]
+                   row.get("external_status") or "-",platform_src]
             for j,text in enumerate(extra,start=len(keys)):
                 self.table.setItem(i,j,QTableWidgetItem(str(text)))
         if tp is not None: tp.update_empty(len(rows))

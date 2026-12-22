@@ -23,8 +23,18 @@ class TaskDetailDialog(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
         display = task_display_name(row.get("external_task_id"), row.get("title")) or "-"
+        # TP-API-001-R2（用户要求3）：平台来源——跨平台去重键 sxjob:ID 前缀区分；
+        # hnwb 沿用裸外部编号（旧记录零变化）；本地任务无外部编号。
+        ext_id = str(row.get("external_task_id") or "")
+        if ext_id.startswith("sxjob:"):
+            platform_text = "sxjob.net（职位平台）"
+        elif ext_id:
+            platform_text = "hnwb.net（任务平台）"
+        else:
+            platform_text = "-（本地任务）"
         fields = [("显示名称", display),
                   ("外部任务编号", row.get("external_task_id") or "-（本地任务）"),
+                  ("平台来源", platform_text),
                   ("任务标题", row.get("title") or "-"),
                   ("节点 wxid", row["wxid"]),
                   ("群名称", row["group_name"]),
@@ -53,7 +63,10 @@ class TaskDetailDialog(QDialog):
         self._win_ref = parent if hasattr(parent, "submit_platform_query") else getattr(parent, "win", None)
         self.job_btn = None
         if row.get("external_task_id") and self._win_ref is not None:
-            self.job_btn = QPushButton("生成职位消息预览（真实只读，不发送）")
+            if ext_id.startswith("sxjob:"):
+                self.job_btn = QPushButton("查看职位消息与详情链接（sxjob 已存数据）")
+            else:
+                self.job_btn = QPushButton("生成职位消息预览（真实只读，不发送）")
             self.job_btn.setProperty("btnKind", "secondary")
             self.job_btn.clicked.connect(self._build_job_preview)
             layout.addWidget(self.job_btn)
@@ -61,10 +74,15 @@ class TaskDetailDialog(QDialog):
         close.clicked.connect(self.accept)
         layout.addWidget(close)
 
-    # ---- TP-API-001-R1：职位消息预览 ----
+    # ---- TP-API-001-R1 / R2：职位消息预览 ----
     def _build_job_preview(self):
-        """任务详情 → 解析职位 ID → /job/info → 链接 → 消息（全程后台只读）。"""
+        """任务详情 → 解析职位 ID → /job/info → 链接 → 消息（全程后台只读）。
+        R2：sxjob 任务走本地已存数据展示（该平台无按 ID 查询接口，不虚构 live 预览）。"""
         win = self._win_ref
+        ext_id = str(self.row.get("external_task_id") or "")
+        if ext_id.startswith("sxjob:"):
+            self._show_sxjob_preview(ext_id)
+            return
         config = win.api_config.get_config()
         if config.get("api_mode") != "real" or not config.get("base_url") or not config.get("api_key"):
             QMessageBox.information(
@@ -90,6 +108,50 @@ class TaskDetailDialog(QDialog):
         self.job_btn.setEnabled(False)
         if not win.submit_platform_query(_query, self._on_job_preview_done):
             self.job_btn.setEnabled(True)
+
+    def _show_sxjob_preview(self, ext_id):
+        """TP-API-001-R2：sxjob 职位任务预览——展示同步时已生成并保存的消息与
+        平台真实详情短链（job_detail_url）。sxjob 当前仅开放 /job/list，
+        无按 ID 查询接口：不做在线刷新，不虚构 live 预览，不向 hnwb 发请求。"""
+        import json
+        win = self._win_ref
+        raw = {}
+        try:
+            meta = win.repo.get_external_meta(ext_id)
+            if meta and meta.get("raw_json"):
+                parsed = json.loads(meta["raw_json"])
+                if isinstance(parsed, dict):
+                    raw = parsed
+        except Exception:
+            raw = {}  # 元数据缺失/损坏不崩溃：如实展示已存消息
+        dlg = QDialog(self)
+        dlg.setWindowTitle("sxjob 职位消息预览（已存数据，真实发送仍禁用）")
+        dlg.resize(620, 560)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(hint("sxjob.net 仅开放职位列表接口（无按 ID 查询接口）：以下展示同步时"
+                           "已生成并保存的消息文本与平台真实详情短链，不做在线刷新。"
+                           "该任务导入后为暂停待配置状态：需人工配置目标群映射与发送时间。"
+                           "真实企微发送仍禁用。", "info"))
+        text = QTextEdit()
+        text.setPlainText(self.row.get("message") or "（尚未生成消息：同步时职位消息生成失败，详见同步错误）")
+        text.setReadOnly(True)
+        lay.addWidget(text, 1)
+        url = str(raw.get("job_detail_url") or "")
+        info_lines = ["平台来源：sxjob.net（职位平台）",
+                      f"职位 ID：{ext_id.split(':', 1)[1] if ':' in ext_id else '-'}",
+                      f"详情链接（平台真实短链）：{url or '（平台未提供 job_detail_url，不凭空拼接链接）'}"]
+        if raw.get("company_name"):
+            info_lines.append(f"公司：{raw['company_name']}")
+        if raw.get("salary_display"):
+            info_lines.append(f"薪资：{raw['salary_display']}")
+        info = QLabel("\n".join(info_lines))
+        info.setWordWrap(True)
+        info.setTextInteractionFlags(info.textInteractionFlags() | Qt.TextSelectableByMouse)
+        lay.addWidget(info)
+        btn = QPushButton("关闭")
+        btn.clicked.connect(dlg.accept)
+        lay.addWidget(btn)
+        dlg.exec()
 
     def _on_job_preview_done(self, result):
         if self.job_btn is not None:

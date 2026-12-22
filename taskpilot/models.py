@@ -30,7 +30,8 @@ class ExternalTask:
     真实字段映射必须等项目方提供正式 API 文档后在适配器内实现，
     不得因名称相似就假定真实接口字段与类型。
     """
-    external_task_id: str = ""       # 外部任务唯一编号（去重键）
+    external_task_id: str = ""       # 外部任务唯一编号（平台内唯一；跨平台去重键=platform:id）
+    platform: str = ""               # 平台来源（TP-API-001-R2：hnwb/sxjob；空=旧记录兼容）
     title: str = ""                  # 任务标题（展示用，不替代外部编号）
     wxid: str = ""                   # 任务所属节点（单机单节点精确匹配）
     group_name: str = ""             # 外部平台原始群名称（≠实际企微群名，映射另行配置）
@@ -45,6 +46,7 @@ class ExternalTask:
         """转为同步引擎记录字典（保持既有 import_tasks 输入兼容）。"""
         return {
             "external_task_id": self.external_task_id,
+            "platform": self.platform,
             "title": self.title,
             "wxid": self.wxid,
             "group_name": self.group_name,

@@ -81,6 +81,26 @@ def normalize_scheduled_at(value: str) -> str:
             continue
     raise SyncError(SyncErrorKind.FORMAT, f"计划时间格式非法：{text!r}（要求 YYYY-MM-DDTHH:MM:SS 本地时间）")
 
+# TP-API-001-R2 P1：递归敏感字段过滤（任务书 §六）。
+# 覆盖顶层字典/嵌套字典/字典中的数组/数组中的字典；键名大小写不敏感。
+SENSITIVE_KEYS = frozenset({"api_key", "apikey", "token", "secret", "password", "authorization"})
+
+
+def redact_sensitive(obj):
+    """递归移除凭据类字段（api_key/apikey/token/secret/password/authorization）。
+
+    dict：敏感键整项移除，其余值递归处理；list/tuple：逐项递归；
+    其他类型原样返回。不修改入参（返回新结构）。供任务列表/详情/职位/
+    群信息缓存与错误日志快照统一复用（R2 §六）。
+    """
+    if isinstance(obj, dict):
+        return {k: redact_sensitive(v) for k, v in obj.items()
+                if str(k).lower() not in SENSITIVE_KEYS}
+    if isinstance(obj, (list, tuple)):
+        return [redact_sensitive(v) for v in obj]
+    return obj
+
+
 class SyncService:
     """外部平台同步入口。默认不配置适配器：sync_now() 保持占位语义；
     注入 MockTaskAdapter 时执行的是明确标注的模拟同步。"""
@@ -115,16 +135,14 @@ class SyncService:
 
     @staticmethod
     def _redacted_raw(item: dict) -> tuple:
-        """原始报文脱敏摘要：移除凭据类字段后 JSON 化，供追溯（不含 Key）。"""
-        sensitive = {"api_key", "apikey", "token", "secret", "password", "authorization"}
-        cleaned = {k: v for k, v in item.items() if str(k).lower() not in sensitive}
-        # TP-API-001-R1：真实适配器把原始报文保留在 record["raw"] 嵌套字典，
-        # 其中的凭据类字段同样必须移除（防 Key 随快照落库）；模拟记录无 raw 键不受影响。
-        if isinstance(cleaned.get("raw"), dict):
-            cleaned["raw"] = {k: v for k, v in cleaned["raw"].items()
-                              if str(k).lower() not in sensitive}
+        """原始报文脱敏摘要：移除凭据类字段后 JSON 化，供追溯（不含 Key）。
+
+        TP-API-001-R2 P1：改为**全递归**过滤（redact_sensitive）——顶层、
+        嵌套字典、字典中的数组、数组中的字典全覆盖（任务书 §六）；
+        R1 只过滤顶层与 raw 一层，嵌套凭据会随快照落库，本轮修复。"""
+        cleaned = redact_sensitive(item)
         try:
-            return json.dumps(cleaned, ensure_ascii=False, default=str), "已移除凭据类字段（api_key/token 等）"
+            return json.dumps(cleaned, ensure_ascii=False, default=str), "已移除凭据类字段（api_key/token 等，递归过滤）"
         except (TypeError, ValueError):
             return "", "原始报文无法序列化，仅保留标准字段快照"
 
@@ -220,6 +238,8 @@ class SyncService:
         inserted, skipped, failed = 0, 0, 0
         skipped_wxid_mismatch, skipped_wxid_empty = 0, 0
         skipped_duplicate, skipped_format, skipped_node_change = 0, 0, 0
+        # TP-API-001-R2：详情失败/客户任务/待处理入库细分计数（新增键，旧口径不变）
+        skipped_detail_error, skipped_unsupported_type, inserted_paused = 0, 0, 0
         status_changes = 0
         updated = 0  # TP-API-001：外部任务内容变更更新数
         errors: list[dict] = []
@@ -246,12 +266,40 @@ class SyncService:
                 skipped_format += 1
                 errors.append({"index": index, "kind": SyncErrorKind.FORMAT.value, "reason": "缺少外部任务 ID，按规范拒绝"})
                 continue
-            existing = self.repo.find_external(external_id)
+            # TP-API-001-R2（用户要求 3/4）：跨平台去重键 = platform:external_id。
+            # hnwb 为原始平台，沿用无前缀键（既有记录/查询零迁移兼容）；
+            # 其他平台（sxjob 等）一律加平台前缀——不同平台即使任务 ID 相同
+            # 也绝不互相判重。平台来源与原始 ID 保留在快照 raw_json 供追溯。
+            platform = str(item.get("platform") or "").strip().lower()
+            dedup_key = external_id if platform in ("", "hnwb") else f"{platform}:{external_id}"
+            # TP-API-001-R2 P0-1：详情获取失败的任务明确记录（任务 ID+原因），
+            # 不入库、不伪造消息、不静默跳过；单条失败不影响整批（任务书 §二.6/7）。
+            detail_error = item.get("detail_error")
+            if isinstance(detail_error, dict) and detail_error:
+                skipped += 1
+                skipped_detail_error += 1
+                reason = str(detail_error.get("reason") or detail_error.get("kind") or "未知原因")
+                errors.append({"index": index, "external_task_id": external_id,
+                               "kind": "detail_error",
+                               "reason": f"任务 {external_id} 详情获取失败：{reason}"})
+                continue
+            # TP-API-001-R2 P0-2：type=2 客户任务第一版明确暂不支持——
+            # 不入库（避免把客户标识当群 ID 误执行），明确记录原因（任务书 §三）。
+            unsupported = str(item.get("unsupported") or "").strip()
+            if unsupported:
+                skipped += 1
+                skipped_unsupported_type += 1
+                errors.append({"index": index, "external_task_id": external_id,
+                               "kind": "unsupported_type",
+                               "reason": f"任务 {external_id}：客户任务（type=2）第一版暂不支持，"
+                                         f"不导入（客户标识不能当作群 ID）"})
+                continue
+            existing = self.repo.find_external(dedup_key)
             if existing:
                 skipped += 1
                 skipped_duplicate += 1
-                errors.append({"index": index, "external_task_id": external_id,
-                               "kind": SyncErrorKind.DUPLICATE.value, "reason": "外部任务 ID 已存在"})
+                errors.append({"index": index, "external_task_id": external_id, "platform": platform,
+                               "kind": SyncErrorKind.DUPLICATE.value, "reason": "外部任务 ID 已存在（同平台）"})
                 # 0.1.6 §7：重复同步时处理外部状态变化（暂停/停止等）。
                 # 条件落库：sending/needs_review/终态不打断（遵守发送保护）；
                 # 状态同步异常保留原状态。去重语义不变，不重复入库。
@@ -277,7 +325,16 @@ class SyncService:
             # group_name 保留外部平台原始群名，不与默认 API 任务群名自动等同。
             external_status = str(item.get("status", "") or "pending").strip().lower() or "pending"
             local_status, status_note = self.status_service.initial_local_status(external_status)
-            task = Task(external_task_id=external_id, wxid="" if raw_wxid is None else str(raw_wxid),
+            # TP-API-001-R2：适配器明确的安全暂停原因（未映射群/多群待确认/
+            # 职位消息生成失败等）——入库为 paused 待处理，绝不进入调度领取集合。
+            force_reason = str(item.get("force_paused_reason") or "").strip()
+            if force_reason:
+                # 仅 pending 会被强制 paused 待处理；终态/已暂停等映射结果不覆盖
+                # （R2 待处理原因不得改变平台已完成/已取消任务的终态语义）。
+                if local_status == "pending":
+                    local_status = "paused"
+                status_note = (f"{status_note}；{force_reason}" if status_note else force_reason)
+            task = Task(external_task_id=dedup_key, wxid="" if raw_wxid is None else str(raw_wxid),
                         group_name=str(item.get("group_name", "")).strip(),
                         message=str(item.get("message", "")).strip(),
                         scheduled_at=str(item.get("scheduled_at", "")), source="api",
@@ -287,18 +344,27 @@ class SyncService:
                         external_updated_at=str(item.get("updated_at", "") or "") or None,
                         synced_at=datetime.now().strftime(SCHEDULED_AT_FORMAT),
                         sync_error=status_note or None)
-            if not task.group_name or not task.message:
-                skipped += 1
-                skipped_format += 1
-                errors.append({"index": index, "external_task_id": external_id,
-                               "kind": SyncErrorKind.FORMAT.value, "reason": "群名称或消息内容为空"})
-                continue
-            try:
-                task.scheduled_at = normalize_scheduled_at(task.scheduled_at)
-            except SyncError as e:
-                failed += 1
-                errors.append({"index": index, "external_task_id": external_id, "kind": e.kind.value, "reason": str(e)})
-                continue
+            if local_status != "pending":
+                # R2：非待执行状态（paused 待处理/completed/cancelled 终态等）
+                # 允许群名/消息为空（原因已明确记录，不可调度，无执行风险）；
+                # 计划时间可解析则归一，非法保留原值。仅 pending 保留严格格式校验。
+                try:
+                    task.scheduled_at = normalize_scheduled_at(task.scheduled_at)
+                except SyncError:
+                    pass
+            else:
+                if not task.group_name or not task.message:
+                    skipped += 1
+                    skipped_format += 1
+                    errors.append({"index": index, "external_task_id": external_id,
+                                   "kind": SyncErrorKind.FORMAT.value, "reason": "群名称或消息内容为空"})
+                    continue
+                try:
+                    task.scheduled_at = normalize_scheduled_at(task.scheduled_at)
+                except SyncError as e:
+                    failed += 1
+                    errors.append({"index": index, "external_task_id": external_id, "kind": e.kind.value, "reason": str(e)})
+                    continue
             # 0.1.4 P0-03：节点 wxid 严格过滤（在时间格式校验之后，保持既有错误分类顺序）。
             # 未配置/待确认 → 全部拒绝；空/NULL/纯空格 → 拒绝；不匹配 → 拒绝。绝不入库为可执行任务。
             ok, reason = self.node.validate_task_wxid(task.wxid)
@@ -331,11 +397,13 @@ class SyncService:
                                "reason": "外部任务 ID 已存在（并发去重）"})
                 continue
             inserted += 1
+            if local_status == "paused":
+                inserted_paused += 1
             # 0.1.6：外部任务标准快照（追溯）+ 初始状态日志。快照失败不影响已入库任务。
             try:
                 raw_json, redact_note = self._redacted_raw(item)
                 self.repo.upsert_external_meta({
-                    "task_id": new_id, "external_task_id": external_id, "title": task.title,
+                    "task_id": new_id, "external_task_id": dedup_key, "title": task.title,
                     "wxid": task.wxid, "group_name": task.group_name, "message": task.message,
                     "scheduled_at": task.scheduled_at, "status": external_status, "source": "api",
                     "external_created_at": task.external_created_at,
@@ -343,7 +411,7 @@ class SyncService:
                     "raw_json": raw_json, "redact_note": redact_note, "synced_at": task.synced_at})
                 self.repo.add_sync_status_log(new_id, external_status, None, local_status,
                                               reason=status_note or "同步导入", source="api",
-                                              external_task_id=external_id)
+                                              external_task_id=dedup_key)
             except Exception as e:
                 logger.error("外部任务快照/状态日志写入失败（任务 %s 已入库，不影响同步）：%s", new_id, e)
         logger.info("同步入库：fetched=%s inserted=%s skipped=%s（重复=%s 格式=%s wxid不匹配=%s wxid为空=%s）failed=%s",
@@ -357,6 +425,10 @@ class SyncService:
                 "skipped_duplicate": skipped_duplicate, "skipped_format": skipped_format,
                 "skipped_node_change": skipped_node_change, "status_changes": status_changes,
                 "updated": updated,
+                # TP-API-001-R2 新增细分（旧键口径不变）：详情失败跳过/客户任务跳过/待处理入库
+                "skipped_detail_error": skipped_detail_error,
+                "skipped_unsupported_type": skipped_unsupported_type,
+                "inserted_paused": inserted_paused,
                 "errors": errors,
                 "simulated": bool(self.adapter is None or self.adapter.simulated)}
 

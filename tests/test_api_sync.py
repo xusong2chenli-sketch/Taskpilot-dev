@@ -869,13 +869,16 @@ class ApiConfigGuiTests(ApiSyncGuiBase):
             # 等待 GUI 回调处理完毕（而非仅任务入库），避免弹框信号在收尾时才送达
             self.assertTrue(pump_until(lambda: not self.win._manual_sync_pending))
         self.win.refresh()
-        self.assertEqual(self.win.table.columnCount(), 12)
+        # TP-API-001-R2 书面豁免：主表追加第13列「平台来源」（用户要求3），
+        # 列数 12→13 为唯一调整；前12列列序与内容断言全部保留不动。
+        self.assertEqual(self.win.table.columnCount(), 13)
         self.assertEqual(self.win.table.item(0, 0).text(),
                          str(self.repo.find_external("API20261222001")["id"]))  # 旧列序不变
         self.assertEqual(self.win.table.item(0, 8).text(), "API20261222001_每日业务通知")
         self.assertEqual(self.win.table.item(0, 9).text(), "API20261222001")
         self.assertNotEqual(self.win.table.item(0, 10).text(), "-")  # 同步时间
         self.assertEqual(self.win.table.item(0, 11).text(), "pending")
+        self.assertEqual(self.win.table.item(0, 12).text(), "hnwb")  # R2 新列：平台来源
         self.win.external_search.setText("API20261222001")
         self.assertEqual(self.win.table.rowCount(), 1)
         self.win.external_search.setText("不存在的编号")

@@ -4,8 +4,9 @@ Windows DPAPI（CryptProtectData / CryptUnprotectData，当前用户范围）：
 - 加密结果 base64 后存 app_settings 配置 JSON（零迁移）；
 - 仅同一 Windows 用户可解密；换机/换用户解密失败时**如实返回失败**，
   绝不静默回退明文冒充安全。
-- DPAPI 不可用（非 Windows / API 调用失败）时回退明文存储，
-  调用方必须把 key_encrypted=False 如实展示为风险，不得把 UI 掩码说成加密。
+- TP-API-001-R2：fail closed——DPAPI 不可用（非 Windows / API 调用失败）时
+  抛 SecretStoreError 整体拒绝保存，**绝不回退明文存储**（R1 明文降级已废止）；
+  旧明文配置仅兼容读取，下次保存升级为加密。不得把 UI 掩码说成加密。
 
 安全约定：本模块任何日志/异常不包含 Key 原文或密文全文。
 """
@@ -61,21 +62,32 @@ def _crypt_unprotect(data: bytes) -> bytes:
         ctypes.windll.kernel32.LocalFree(blob_out.pbData)
 
 
+class SecretStoreError(RuntimeError):
+    """密钥安全存储不可用（R2 fail closed：绝不降级明文保存）。"""
+
+
 def protect_secret(plaintext: str) -> tuple:
     """加密保存。返回 (存储文本, 是否已加密)。
 
-    成功 → (base64 密文, True)；DPAPI 不可用/失败 → (原文, False)，
-    调用方必须如实标记明文风险。空串原样返回 (\"\", False)。"""
+    成功 → (base64 密文, True)；空串 → (\"\", False)。
+    TP-API-001-R2 §安全：**fail closed**——DPAPI 不可用/失败时抛
+    SecretStoreError，**绝不回退明文存储**（R1 明文降级行为已废止）。
+    异常消息不含 Key 原文。"""
     text = str(plaintext or "")
     if not text:
         return "", False
-    if DPAPI_AVAILABLE:
-        try:
-            cipher = _crypt_protect(text.encode("utf-8"))
-            return base64.b64encode(cipher).decode("ascii"), True
-        except Exception as exc:
-            logger.warning("DPAPI 加密失败，回退明文存储（须向用户明示风险）：%s", exc)
-    return text, False
+    if not DPAPI_AVAILABLE:
+        raise SecretStoreError(
+            "当前系统不支持 Windows DPAPI：按安全策略拒绝保存 API Key（禁止明文存储）。"
+            "请在 Windows 10/11 当前用户环境下运行。")
+    try:
+        cipher = _crypt_protect(text.encode("utf-8"))
+    except Exception as exc:
+        logger.warning("DPAPI 加密失败（拒绝保存，不降级明文）：%s", exc)
+        raise SecretStoreError(
+            "Windows DPAPI 加密失败：按安全策略拒绝保存 API Key（禁止明文存储）。"
+            "请检查当前 Windows 用户配置后重试。") from None
+    return base64.b64encode(cipher).decode("ascii"), True
 
 
 def unprotect_secret(stored: str, encrypted: bool) -> tuple:
