@@ -35,7 +35,7 @@
 - 全量：`python -X utf8 -m unittest discover -s tests -v` → **Ran 182 tests in 36.265s OK（182 通过/0 失败/0 错误/0 跳过）**。
 - 编译：`python -m compileall -q taskpilot tests main.py` → 通过。
 - windows 原生平台冒烟：标题"TaskPilot - 开发测试版 0.1.5"、正常关闭（SMOKE OK）。
-- ZIP 解压复验：见测试报告与交付汇报。
+- ZIP 解压复验：独立临时目录解压后全量 **Ran 182 tests in 33.056s OK**（见测试报告第六节）。
 - 未验证：人工桌面交互；真实企微发送与真实 API（能力不存在）；端到端 exactly-once（未实现）。
 
 ### Git（完整 Commit ID）
