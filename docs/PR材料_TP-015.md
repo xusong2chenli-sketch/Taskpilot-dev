@@ -2,7 +2,7 @@
 
 > **复审修复轮更新（2026-12-22）**：第五次审核三个 P0 已全部修复（P0-1 执行序号独立递增 / P0-2 心跳+存活确认+fencing / P0-3 修改期间安全回队），新增 10 项测试，全量 **192 项 OK**。**本 PR 仍为审核草稿，待第六次复审通过后方可合并，不得提前合并。**
 
-- 源分支：`feature/TP-015-send-safety`（HEAD = 06cb70894dfedef1a41728095274a18c6a1886aa，复审 P0-3 修复提交；其后另有文档收口提交，以远程分支最新为准）
+- 源分支：`feature/TP-015-send-safety`（复审修复代码 HEAD = 06cb70894dfedef1a41728095274a18c6a1886aa；文档收口提交 = ea68328750107e325a4ac02ba4129fde3a7c2657；其后如有 HEAD 引用更新/复验补记提交，以远程分支最新为准）
 - 目标分支：`develop`（= 6a2b38f26af179822875f8852060b91d252512b2，tag v0.1.4）
 - 创建入口：https://github.com/xusong2chenli-sketch/Taskpilot-dev/compare/develop...feature/TP-015-send-safety
 - 任务编号：TP-015；版本：0.1.5 开发测试版；基准 Commit：416a998b98e615aae3d445cf7daaac724c08a5e4
