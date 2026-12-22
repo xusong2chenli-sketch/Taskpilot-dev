@@ -1,0 +1,221 @@
+{
+ "probe": {
+  "request_time_cst": "2026-12-22 22:41:42 +0800",
+  "url": "https://www.sxjob.net/openapi/openapi.json",
+  "method": "GET",
+  "http_status": 200,
+  "elapsed_s": 0.235,
+  "content_type": "application/json; charset=utf-8",
+  "body_bytes": 5015,
+  "json": true
+ },
+ "response_redacted": {
+  "openapi": "3.0.0",
+  "info": {
+   "title": "节点人才 OpenAPI",
+   "version": "1.0.0",
+   "description": "节点人才招聘平台开放接口文档。\n\n## 手机号脱敏\n当 API Key 开启 mask_phone 后，所有响应中的 phone/mobile/contact_phone/contact_mobile 字段将脱敏为 138****5678 格式。\n\n## 敏感字段剔除\n以下字段**不受 mask_phone 开关控制，任何 API Key 均不会返回**：\n密码与盐（password/salt）、身份证号（identity_card）、实名姓名（real_name）、设备号（deviceid）、各平台用户标识（openid/unionid/mini_openid/douyin_openid/huawei_openid/apple_user_id/alipay_user_id 等）。\n\n## 结果字段筛选（x-result-pick）\n所有接口均可通过请求头 `x-result-Pick: <字段路径>` 声明只保留业务数据的部分字段，用于按需裁剪返回体、降低传输体积。裁剪发生在结果被 `{ code, data }` 包裹之前，因此外层 `code`/`message` 不受影响，仅 `data` 被精简。\n\n**语法**\n- `,` 分隔多条独立路径：`id,name`\n- `.` 表示对象深层路径：`profile.avatar`\n- `&` 表示共享前缀的同级字段：`profile.avatar&bio` 等价于 `profile.avatar,profile.bio`\n\n**规则**\n- 对象数组逐项裁剪并保持数组形态；列表接口（`data` 为 `{ list, total, limit, offset }`）若只取列表项内字段，需同时列出 `total` 等元字段才会保留，例如 `list.id,list.name,total`；仅传 `list` 则保留整段列表。\n- 不存在的字段静默跳过；请求头名称大小写不敏感。\n- 解析异常时框架记录错误但不阻断响应，原始数据照常下发。\n- 仅用于减少传输体积，**不是安全机制**；敏感字段由各接口在业务层剔除，不可依赖本请求头保护隐私数据。\n\n**示例**\n```\nGET /user/info?user_id=1  HTTP/1.1\nX-Api-Key: <密钥>\nx-result-pick: id,name,profile.avatar&bio\n```"
+  },
+  "servers": [
+   {
+    "url": "https://www.sxjob.net/openapi",
+    "description": "生产环境"
+   }
+  ],
+  "components": {
+   "securitySchemes": {
+    "ApiKeyAuth": {
+     "type": "apiKey",
+     "in": "header",
+     "name": "X-Api-Key",
+     "description": "开放接口密钥"
+    }
+   },
+   "schemas": {},
+   "parameters": {}
+  },
+  "paths": {
+   "/job/list": {
+    "get": {
+     "summary": "查询职位列表",
+     "description": "分页查询职位列表，支持关键词搜索和状态筛选",
+     "tags": [
+      "职位模块"
+     ],
+     "parameters": [
+      {
+       "schema": {
+        "type": "integer",
+        "nullable": true,
+        "description": "按企业筛选"
+       },
+       "required": false,
+       "description": "按企业筛选",
+       "name": "company_id",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "integer",
+        "nullable": true,
+        "description": "按职位大类筛选（字典类型 subarea）"
+       },
+       "required": false,
+       "description": "按职位大类筛选（字典类型 subarea）",
+       "name": "subarea_id",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "integer",
+        "nullable": true,
+        "description": "按分类筛选"
+       },
+       "required": false,
+       "description": "按分类筛选",
+       "name": "category_id",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "integer",
+        "nullable": true,
+        "description": "审核状态：0-待审核 1-已通过"
+       },
+       "required": false,
+       "description": "审核状态：0-待审核 1-已通过",
+       "name": "is_validated",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "string",
+        "description": "关键词搜索（匹配职位名称、职位详情、职位标签、职位福利，任一命中即返回）"
+       },
+       "required": false,
+       "description": "关键词搜索（匹配职位名称、职位详情、职位标签、职位福利，任一命中即返回）",
+       "name": "keyword",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "integer",
+        "nullable": true,
+        "description": "薪资下限（月薪元）"
+       },
+       "required": false,
+       "description": "薪资下限（月薪元）",
+       "name": "salary_low",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "integer",
+        "nullable": true,
+        "description": "薪资上限"
+       },
+       "required": false,
+       "description": "薪资上限",
+       "name": "salary_high",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "integer",
+        "nullable": true,
+        "description": "学历要求（字典ID）"
+       },
+       "required": false,
+       "description": "学历要求（字典ID）",
+       "name": "edu",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "integer",
+        "nullable": true,
+        "description": "区域（区域字典ID）"
+       },
+       "required": false,
+       "description": "区域（区域字典ID）",
+       "name": "region",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "integer",
+        "nullable": true,
+        "description": "经验要求（字典ID）"
+       },
+       "required": false,
+       "description": "经验要求（字典ID）",
+       "name": "work_years",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "string",
+        "description": "创建时间起始（YYYY-MM-DD HH:mm:ss）"
+       },
+       "required": false,
+       "description": "创建时间起始（YYYY-MM-DD HH:mm:ss）",
+       "name": "created_start",
+       "in": "query"
+      },
+      {
+       "schema": {
+        "type": "string",
+        "description": "创建时间截止（YYYY-MM-DD HH:mm:ss）"
+       },
+       "required": false,
+       "description": "创建时间截止（YYYY-MM-DD HH:mm:ss）",
+       "name": "created_end",
+       "in": "query"
+      }
+     ],
+     "responses": {
+      "200": {
+       "description": "成功",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "list": {
+            "type": "array",
+            "items": {
+             "nullable": true
+            }
+           },
+           "total": {
+            "type": "number"
+           },
+           "limit": {
+            "type": "number"
+           },
+           "offset": {
+            "type": "number"
+           }
+          },
+          "required": [
+           "list",
+           "total",
+           "limit",
+           "offset"
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "security": [
+   {
+    "ApiKeyAuth": []
+   }
+  ]
+ },
+ "note": "真实平台只读GET取证；已递归脱敏（密钥类整键移除、手机号/联系人/IP等个人信息移除或掩码）。请求头中的密钥不随报文保存。"
+}

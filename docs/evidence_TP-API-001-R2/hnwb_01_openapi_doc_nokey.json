@@ -1,0 +1,17 @@
+{
+ "probe": {
+  "request_time_cst": "2026-12-22 22:41:48 +0800",
+  "url": "https://www.hnwb.net/openapi/openapi.json",
+  "method": "GET",
+  "http_status": 422,
+  "elapsed_s": 0.127,
+  "content_type": "application/json; charset=utf-8",
+  "body_bytes": 45,
+  "json": true
+ },
+ "response_redacted": {
+  "code": 90002,
+  "message": "密钥验证失败"
+ },
+ "note": "真实平台只读GET取证；已递归脱敏（密钥类整键移除、手机号/联系人/IP等个人信息移除或掩码）。请求头中的密钥不随报文保存。"
+}
