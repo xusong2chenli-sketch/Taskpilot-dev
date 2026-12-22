@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
                                QTableWidget, QHeaderView, QTableWidgetItem, QInputDialog, QMessageBox)
 
 from ...services.review_service import ReviewService
-from ..components.feedback import hint, empty_label, sync_table_empty
+from ..components.feedback import hint, empty_label, sync_table_empty, report_error
+from .task_page import TaskDetailDialog
 from ..styles import theme
 
 
@@ -40,8 +41,12 @@ class ReviewPage(QWidget):
         self.empty = empty_label("暂无待人工核验任务")
         layout.addWidget(self.empty)
         bar = QHBoxLayout()
+        # TP-UI-002：核验按钮引用（操作期间禁用防重复核验）+ 任务详情入口
+        self.confirm_sent_btn = None
+        self.confirm_not_sent_btn = None
         for label, slot, kind in [("确认已发送", self.confirm_sent, None),
                                   ("确认未发送并重新入队", self.confirm_not_sent, "danger"),
+                                  ("任务详情", self.show_task_detail, "secondary"),
                                   ("查看执行/核验记录", self.view_logs, "secondary"),
                                   ("待核验任务", self.open_dialog, "secondary"),
                                   ("刷新", self.refresh, "secondary")]:
@@ -50,6 +55,10 @@ class ReviewPage(QWidget):
                 b.setProperty("btnKind", kind)
             b.clicked.connect(slot)
             bar.addWidget(b)
+            if label == "确认已发送":
+                self.confirm_sent_btn = b
+            elif label == "确认未发送并重新入队":
+                self.confirm_not_sent_btn = b
         bar.addStretch(1)
         layout.addLayout(bar)
         rl = QLabel("核验操作记录（全部任务，含时间/操作/结果/原因，追加式不删除）")
@@ -64,6 +73,18 @@ class ReviewPage(QWidget):
         layout.addWidget(self.log_empty)
 
     def refresh(self):
+        try:
+            self._refresh_impl()
+        except Exception as exc:  # TP-UI-002-08：加载失败不崩溃，统一提示
+            report_error(self, "待核验列表加载失败", exc)
+
+    def _set_review_actions_enabled(self, enabled: bool):
+        """TP-UI-002：防重复核验——服务调用期间禁用两个核验按钮。"""
+        for b in (self.confirm_sent_btn, self.confirm_not_sent_btn):
+            if b is not None:
+                b.setEnabled(enabled)
+
+    def _refresh_impl(self):
         rows = self.review.list_pending()
         self.table.setRowCount(len(rows))
         for i, row in enumerate(rows):
@@ -122,6 +143,7 @@ class ReviewPage(QWidget):
         reason = self._ask_reason("确认已发送", "请填写核验原因（例如：已在企业微信客户端看到该消息）：")
         if reason is None:
             return
+        self._set_review_actions_enabled(False)  # TP-UI-002：防重复核验
         try:
             ok = self.review.confirm_sent(tid, reason)
             if ok:
@@ -133,6 +155,8 @@ class ReviewPage(QWidget):
         except Exception as e:
             QMessageBox.warning(self, "核验被安全拒绝或失败",
                                 f"{e}\n\n提示：执行者仍存活（心跳新鲜）时不允许核验放行，这是发送保护机制，请稍后再试。")
+        finally:
+            self._set_review_actions_enabled(True)
 
     def confirm_not_sent(self):
         tid = self.selected_id()
@@ -149,6 +173,7 @@ class ReviewPage(QWidget):
         reason = self._ask_reason("确认未发送", "请填写核验原因（例如：已在企业微信客户端确认无该消息）：")
         if reason is None:
             return
+        self._set_review_actions_enabled(False)  # TP-UI-002：防重复核验
         try:
             ok = self.review.confirm_not_sent(tid, reason)
             if ok:
@@ -160,6 +185,24 @@ class ReviewPage(QWidget):
         except Exception as e:
             QMessageBox.warning(self, "核验被安全拒绝或失败",
                                 f"{e}\n\n提示：执行者仍存活（心跳新鲜）时不允许重新入队，这是发送保护机制，请稍后再试。")
+        finally:
+            self._set_review_actions_enabled(True)
+
+    def show_task_detail(self):
+        """TP-UI-002-06：查看待核验任务详情（只读，不影响核验状态）。"""
+        tid = self.selected_id()
+        if not tid:
+            QMessageBox.information(self, "请先选择", "请先选中一条待核验任务。")
+            return
+        try:
+            row = self.win.repo.get(tid)
+            if row is None:
+                QMessageBox.warning(self, "无法查看", "任务不存在或已被删除")
+                self.refresh()
+                return
+            TaskDetailDialog(self, row).exec()
+        except Exception as exc:
+            report_error(self, "任务详情加载失败", exc)
 
     def open_dialog(self):
         """0.1.5 版「待核验任务」对话框入口（ReviewDialog），与页内操作等效，

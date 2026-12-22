@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
 
 from ...services.settings_service import MIN_SYNC_INTERVAL, MAX_SYNC_INTERVAL
 from ...services.api_config_service import mask_api_key
-from ..components.feedback import hint, empty_label, sync_table_empty
+from ..components.feedback import hint, empty_label, sync_table_empty, report_error
 from ..styles import theme
 
 
@@ -61,6 +61,10 @@ class SyncPage(QWidget):
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
         bar = QHBoxLayout()
+        self.save_btn = None
+        self.sync_btn = None
+        self.clear_btn = None
+        self.refresh_btn = None
         for label, slot, kind in [("保存配置", self.save_config, None),
                                   ("测试连接", self.test_connection, "secondary"),
                                   ("手动同步（模拟）", self.manual_sync, None),
@@ -71,6 +75,15 @@ class SyncPage(QWidget):
                 b.setProperty("btnKind", kind)
             b.clicked.connect(slot)
             bar.addWidget(b)
+            # TP-UI-002：防重复点击引用（保存/同步/清空操作期间禁用）
+            if label == "保存配置":
+                self.save_btn = b
+            elif label == "手动同步（模拟）":
+                self.sync_btn = b
+            elif label == "清空配置":
+                self.clear_btn = b
+            elif label == "刷新":
+                self.refresh_btn = b
         self.auto_sync_button = win.auto_sync_button  # 既有暂停/恢复按钮移入本页
         self.auto_sync_button.setProperty("btnKind", "secondary")
         bar.addWidget(self.auto_sync_button)
@@ -98,32 +111,47 @@ class SyncPage(QWidget):
             self.key_toggle.setText("显示")
 
     def refresh(self):
-        config = self.win.api_config.get_config()
-        self.base_url.setText(config.get("base_url") or "")
-        self.api_key.setText(config.get("api_key") or "")
-        self.api_key.setEchoMode(QLineEdit.Password)
-        self.key_toggle.setText("显示")
-        self.key_mask_label.setText(mask_api_key(config.get("api_key")) or "未配置")
-        self.auto_sync.setChecked(bool(config.get("auto_sync_enabled", True)))
-        self.interval.setValue(self.win.settings.get_sync_interval())
-        self.refresh_status()
+        try:
+            config = self.win.api_config.get_config()
+            self.base_url.setText(config.get("base_url") or "")
+            self.api_key.setText(config.get("api_key") or "")
+            self.api_key.setEchoMode(QLineEdit.Password)
+            self.key_toggle.setText("显示")
+            self.key_mask_label.setText(mask_api_key(config.get("api_key")) or "未配置")
+            self.auto_sync.setChecked(bool(config.get("auto_sync_enabled", True)))
+            self.interval.setValue(self.win.settings.get_sync_interval())
+            self.refresh_status()
+        except Exception as exc:  # TP-UI-002-08：加载失败不崩溃
+            report_error(self, "同步配置加载失败", exc)
 
     def refresh_status(self):
         """只刷新连接状态/最近同步信息与日志（不动输入框）：
-        后台同步完成时由 MainWindow 调用，避免打断用户正在编辑的配置。"""
-        config = self.win.api_config.get_config()
-        state = {"unconfigured": "未配置", "mock_only": "仅模拟（无真实接口资料）"}.get(
-            config.get("connection_state"), config.get("connection_state") or "未配置")
-        result = config.get("last_sync_result")
-        result_text = (f"新增 {result.get('inserted', 0)} / 跳过 {result.get('skipped', 0)} / "
-                       f"失败 {result.get('failed', 0)}（模拟）"
-                       if isinstance(result, dict) else "尚未同步")
-        self.status_label.setText(
-            f"连接状态：{state}（当前仅模拟数据源，真实接口未接入）\n"
-            f"最近同步时间：{config.get('last_sync_at') or '尚未同步'}\n"
-            f"最近同步结果：{result_text}\n"
-            f"最近同步错误：{config.get('last_sync_error') or '无'}")
-        self._refresh_logs()
+        后台同步完成时由 MainWindow 调用，避免打断用户正在编辑的配置。
+        TP-UI-002-03：完整展示七项统计（获取/新增/重复/wxid不匹配/wxid为空/格式错误/失败）。"""
+        try:
+            config = self.win.api_config.get_config()
+            state = {"unconfigured": "未配置", "mock_only": "仅模拟（无真实接口资料）"}.get(
+                config.get("connection_state"), config.get("connection_state") or "未配置")
+            result = config.get("last_sync_result")
+            if isinstance(result, dict):
+                # 旧版配置（0.1.6 四键）缺细分键时按 0 展示，不伪造数据
+                result_text = (f"获取 {result.get('fetched', 0)} / 新增 {result.get('inserted', 0)} / "
+                               f"重复 {result.get('duplicate_skipped', 0)} / "
+                               f"wxid不匹配 {result.get('wxid_mismatch', 0)} / "
+                               f"wxid为空 {result.get('wxid_empty', 0)} / "
+                               f"格式错误 {result.get('format_error', 0)} / "
+                               f"失败 {result.get('failed', 0)}"
+                               f"（模拟，合计跳过 {result.get('skipped', 0)}）")
+            else:
+                result_text = "尚未同步"
+            self.status_label.setText(
+                f"连接状态：{state}（当前为模拟数据同步，尚未连接真实外部平台，真实接口未接入）\n"
+                f"最近同步时间：{config.get('last_sync_at') or '尚未同步'}\n"
+                f"最近同步结果：{result_text}\n"
+                f"最近同步错误：{config.get('last_sync_error') or '无'}")
+            self._refresh_logs()
+        except Exception as exc:
+            report_error(self, "同步状态加载失败", exc)
 
     def _refresh_logs(self):
         logs = self.win.repo.list_sync_status_logs()[-100:]
@@ -141,7 +169,16 @@ class SyncPage(QWidget):
             self.log_table.setColumnWidth(_c, _w)
         sync_table_empty(self.log_table, self.empty, len(logs))
 
+    def _set_actions_enabled(self, enabled: bool):
+        """TP-UI-002-04 技术要求：防重复点击——操作期间禁用保存/同步/清空/刷新。"""
+        for b in (self.save_btn, self.sync_btn, self.clear_btn, self.refresh_btn):
+            if b is not None:
+                b.setEnabled(enabled)
+
     def save_config(self):
+        if self.save_btn is not None and not self.save_btn.isEnabled():
+            return  # 上一次保存尚未结束，忽略重复点击
+        self._set_actions_enabled(False)
         try:
             self.win.api_config.save_config(self.base_url.text(), self.api_key.text())
             self.win.api_config.set_auto_sync_enabled(self.auto_sync.isChecked())
@@ -151,20 +188,34 @@ class SyncPage(QWidget):
             QMessageBox.information(self, "配置已保存",
                                     "API 配置已保存到本地（重启后保留），Key 已掩码展示。\n"
                                     "提醒：当前无真实接口资料，同步仍为模拟数据源；密钥存储加密尚未实现。")
-        except Exception as e:
-            QMessageBox.warning(self, "无法保存", str(e))
+        except Exception as exc:
+            report_error(self, "配置保存失败", exc)
+        finally:
+            self._set_actions_enabled(True)
 
     def clear_config(self):
         if QMessageBox.question(self, "确认清空",
                                 "确定清空 API 地址与 API Key 吗？\n（自动同步开关与历史同步结果保留）",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
-        self.win.api_config.clear_config()
-        self.refresh()
+        self._set_actions_enabled(False)
+        try:
+            self.win.api_config.clear_config()
+            self.refresh()
+        except Exception as exc:
+            report_error(self, "清空配置失败", exc)
+        finally:
+            self._set_actions_enabled(True)
 
     def test_connection(self):
-        result = self.win.api_config.test_connection()
-        QMessageBox.information(self, "连接测试（未发起真实请求）", result["message"])
+        try:
+            result = self.win.api_config.test_connection()
+            QMessageBox.information(self, "连接测试（未发起真实请求）", result["message"])
+        except Exception as exc:
+            report_error(self, "连接测试失败", exc)
 
     def manual_sync(self):
+        # 同步进行中（主窗口标记）时忽略重复点击；按钮禁用状态由主窗口统一维护
+        if getattr(self.win, "_manual_sync_pending", False):
+            return
         self.win.manual_sync()

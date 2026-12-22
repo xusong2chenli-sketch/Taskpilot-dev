@@ -12,7 +12,7 @@ from PySide6.QtCore import Signal, Qt
 from ...models import task_display_name
 from ..components.status_card import StatusCard
 from ..components.status_badge import status_label
-from ..components.feedback import hint, empty_label, sync_table_empty
+from ..components.feedback import hint, empty_label, sync_table_empty, report_error
 from ..styles import theme
 
 
@@ -34,15 +34,16 @@ class DashboardPage(QWidget):
         layout.addWidget(hint("开发测试版：企业微信发送与外部平台同步均为模拟功能，不会真实发送消息、"
                               "不连接外部平台；企微登录检测与真实 API 尚未接入。", "warn"))
 
-        # 核心数据卡片（五张，§4）
+        # 核心数据卡片（六张：TP-UI-002-01 增加任务总数，其余口径不变）
         cards = QHBoxLayout()
         cards.setSpacing(theme.SPACING)
+        self.card_all = StatusCard("任务总数", "口径：库内全部任务")
         self.card_today = StatusCard("今日任务总数", "口径：计划时间为今日的任务")
         self.card_success = StatusCard("发送成功", "累计已成功（模拟/完成终态）")
         self.card_waiting = StatusCard("等待执行", "累计待发送与等待重试")
         self.card_failed = StatusCard("发送失败", "累计失败任务")
         self.card_review = StatusCard("待人工核验", "结果不确定，等待人工处理")
-        for card in (self.card_today, self.card_success, self.card_waiting,
+        for card in (self.card_all, self.card_today, self.card_success, self.card_waiting,
                      self.card_failed, self.card_review):
             cards.addWidget(card)
         layout.addLayout(cards)
@@ -78,8 +79,15 @@ class DashboardPage(QWidget):
         layout.addWidget(self.empty)
 
     def refresh(self):
+        try:
+            self._refresh_impl()
+        except Exception as exc:  # TP-UI-002-08：数据加载失败不崩溃，统一提示
+            report_error(self, "工作台数据加载失败", exc)
+
+    def _refresh_impl(self):
         win = self.win
         stats = win.repo.dashboard_stats(datetime.now().strftime("%Y-%m-%d"))
+        self.card_all.set_value(stats["all_total"])
         self.card_today.set_value(stats["today_total"])
         self.card_success.set_value(stats["success_total"], color=theme.SUCCESS)
         self.card_waiting.set_value(stats["waiting_total"], color=theme.WARNING)

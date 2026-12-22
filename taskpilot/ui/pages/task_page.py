@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
 from PySide6.QtCore import QDateTime, Qt
 
 from ...models import task_display_name
-from ..components.feedback import hint, empty_label, sync_table_empty
+from ..components.feedback import hint, empty_label, sync_table_empty, report_error
 from ..components.status_badge import status_label
 from ..styles import theme
 
@@ -32,6 +32,7 @@ class TaskDetailDialog(QDialog):
                   ("当前状态", status_label(row["status"])),
                   ("外部状态", row.get("external_status") or "-"),
                   ("任务来源", row.get("source") or "-"),
+                  ("创建时间", row.get("created_at") or "-"),
                   ("同步时间", row.get("synced_at") or "-"),
                   ("同步错误", row.get("sync_error") or "无"),
                   ("重试次数", row.get("retry_count", 0)),
@@ -89,7 +90,7 @@ class TaskPage(QWidget):
         filter_bar.addWidget(win.group_search)
         filter_bar.addWidget(QLabel("wxid"))
         filter_bar.addWidget(win.wxid_search)
-        filter_bar.addWidget(QLabel("外部任务ID"))
+        filter_bar.addWidget(QLabel("标题/外部编号"))
         filter_bar.addWidget(win.external_search)
         layout.addLayout(filter_bar)
 
@@ -148,9 +149,12 @@ class TaskPage(QWidget):
         if not tid:
             QMessageBox.information(self, "请先选择", "请先在任务列表中选中一条任务。")
             return
-        row = self.win.repo.get(tid)
-        if row is None:
-            QMessageBox.warning(self, "无法查看", "任务不存在或已被删除")
-            self.win.refresh()
-            return
-        TaskDetailDialog(self, row).exec()
+        try:
+            row = self.win.repo.get(tid)
+            if row is None:
+                QMessageBox.warning(self, "无法查看", "任务不存在或已被删除")
+                self.win.refresh()
+                return
+            TaskDetailDialog(self, row).exec()
+        except Exception as exc:  # TP-UI-002-08：详情加载失败不崩溃
+            report_error(self, "任务详情加载失败", exc)

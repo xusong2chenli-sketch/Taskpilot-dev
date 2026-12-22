@@ -4,9 +4,10 @@
 NodeConfigDialog（二次确认、在途发送保护、不匹配任务清扫均由服务层执行）。
 严格执行 wxid 完全匹配规则，不允许多节点执行。
 """
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
+                               QTableWidget, QHeaderView, QTableWidgetItem)
 
-from ..components.feedback import hint
+from ..components.feedback import hint, empty_label, sync_table_empty, report_error
 from ..styles import theme
 
 
@@ -47,9 +48,26 @@ class NodePage(QWidget):
         layout.addWidget(hint("变更确认提示：修改节点 wxid 需在弹出的配置窗口中二次确认；"
                               "修改后与新节点不匹配的未完成任务将停止执行（历史记录保留不删除）。"
                               "本页面不提供第二个节点的任何配置入口。", "info"))
-        layout.addStretch(1)
+        # TP-UI-002-07：节点变更记录（NodeService.change_log，最近 50 条，最新在前）
+        lt = QLabel("节点变更记录（最近 50 条，最新在前；来自服务层操作日志）")
+        lt.setObjectName("CardTitle")
+        layout.addWidget(lt)
+        self.log_table = QTableWidget(0, 6)
+        self.log_table.setHorizontalHeaderLabels(["时间", "操作", "原wxid", "新wxid", "结果", "说明"])
+        self.log_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.log_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.log_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
+        layout.addWidget(self.log_table, 1)
+        self.log_empty = empty_label("暂无节点变更记录")
+        layout.addWidget(self.log_empty)
 
     def refresh(self):
+        try:
+            self._refresh_impl()
+        except Exception as exc:  # TP-UI-002-08：加载失败不崩溃，统一提示
+            report_error(self, "节点信息加载失败", exc)
+
+    def _refresh_impl(self):
         node = self.win.node_service.get_node()
         state_labels = {"configured": "已配置", "pending_confirm": "待确认（存在多个历史账号）",
                         "unconfigured": "未配置"}
@@ -67,6 +85,23 @@ class NodePage(QWidget):
         active = self.win.repo.active_lease_count()
         lines.append(f"当前在途执行：{active} 条（活跃租约；修改节点须等待其安全结束或转人工核验）")
         self.info_label.setText("\n".join(lines))
+        self._refresh_change_log()
+
+    def _refresh_change_log(self):
+        logs = self.win.node_service.change_log()[-50:]
+        logs.reverse()  # 最新在前
+        self.log_table.setRowCount(len(logs))
+        for i, r in enumerate(logs):
+            values = [r.get("time") or "-", r.get("operation") or "-",
+                      r.get("from_wxid") or "-", r.get("to_wxid") or "-",
+                      r.get("result") or "-", r.get("detail") or ""]
+            for j, v in enumerate(values):
+                self.log_table.setItem(i, j, QTableWidgetItem(str(v)))
+        self.log_table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.log_table.setHorizontalScrollMode(QTableWidget.ScrollPerPixel)
+        for _c, _w in enumerate((165, 120, 130, 130, 90, 260)):
+            self.log_table.setColumnWidth(_c, _w)
+        sync_table_empty(self.log_table, self.log_empty, len(logs))
 
     def open_config(self):
         self.win.open_node_config()

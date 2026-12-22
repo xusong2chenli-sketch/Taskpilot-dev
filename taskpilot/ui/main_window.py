@@ -20,6 +20,7 @@ from ..workers import SchedulerWorker,SyncWorker,BackgroundRunner
 from .components.sidebar import Sidebar
 from .components.topbar import TopBar
 from .components.status_badge import STATUS_LABELS,status_label
+from .components.feedback import report_error
 from .styles import theme
 from .styles.theme import apply_theme
 from .pages.dashboard_page import DashboardPage
@@ -507,7 +508,7 @@ class MainWindow(QMainWindow):
         self.group_search.textChanged.connect(self.refresh)
         self.wxid_search=QLineEdit(); self.wxid_search.setPlaceholderText("按账号标识模糊搜索")
         self.wxid_search.textChanged.connect(self.refresh)
-        self.external_search=QLineEdit(); self.external_search.setPlaceholderText("按外部任务 ID/标题查询")
+        self.external_search=QLineEdit(); self.external_search.setPlaceholderText("按任务标题/外部编号搜索")
         self.external_search.textChanged.connect(self.refresh)
         # 0.1.6：前 8 列列序保持不变（兼容既有界面约定），追加外部任务展示列
         self.table=QTableWidget(0,12); self.table.setHorizontalHeaderLabels(["ID","账号 wxid","群名称","消息内容","计划时间","状态","重试次数","来源","显示名称","外部任务ID","同步时间","外部状态"]); self.table.setSelectionBehavior(QTableWidget.SelectRows); self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -553,7 +554,7 @@ class MainWindow(QMainWindow):
         self.scheduler_worker.skipped.connect(lambda: self._set_schedule_summary("上一轮未结束，本轮跳过"))
         self.sync_worker.finished.connect(self.on_sync_done)
         self.sync_worker.failed.connect(self.on_sync_error)
-        self.sync_worker.skipped.connect(lambda: self._set_sync_summary("上一次同步未结束，本次跳过"))
+        self.sync_worker.skipped.connect(self.on_sync_skipped)
         # 调度定时器：每 5 秒触发一次后台扫描（GUI 线程仅发信号，不执行耗时逻辑）
         self.schedule_timer=QTimer(self); self.schedule_timer.setInterval(5000)
         self.schedule_timer.timeout.connect(self.trigger_schedule.emit); self.schedule_timer.start()
@@ -618,10 +619,12 @@ class MainWindow(QMainWindow):
     def on_sync_done(self,result):
         if result.get("busy"):
             self._set_sync_summary("已有同步进行中，本次跳过（不重复启动）")
+            self._set_sync_btn_enabled(True)  # TP-UI-002：跳过分支也要恢复按钮，防永久禁用
             if self._manual_sync_pending:
                 self._manual_sync_pending=False
                 QMessageBox.information(self,"模拟同步","已有同步任务正在进行，本次手动同步跳过（同一时间不重复启动）。")
             return
+        self._set_sync_btn_enabled(True)  # TP-UI-002：同步结束恢复按钮
         summary=(f"[模拟同步] 获取 {result.get('fetched',0)}，新增 {result.get('inserted',0)}，跳过 {result.get('skipped',0)}"
                  f"（重复 {result.get('skipped_duplicate',0)}，wxid不匹配 {result.get('skipped_wxid_mismatch',0)}，"
                  f"wxid为空 {result.get('skipped_wxid_empty',0)}），失败 {result.get('failed',0)}")
@@ -638,16 +641,30 @@ class MainWindow(QMainWindow):
                 f"wxid 为空 {result.get('skipped_wxid_empty',0)} 条），失败 {result.get('failed',0)} 条。\n"
                 "仅与本机节点 wxid 完全匹配的任务会被导入。")
     def on_sync_error(self,message):
+        self._set_sync_btn_enabled(True)  # TP-UI-002：异常也要恢复按钮，防永久禁用
         self._set_sync_summary(f"执行异常：{message}")
         self.statusBar().showMessage(f"同步异常：{message}")
         if self._manual_sync_pending:
             self._manual_sync_pending=False
             QMessageBox.warning(self,"模拟同步失败",message)
+    def on_sync_skipped(self):
+        """TP-UI-002：worker 层跳过（上一次同步未结束）同样恢复按钮，防手动同步入口卡死。"""
+        self._set_sync_btn_enabled(True)
+        self._set_sync_summary("上一次同步未结束，本次跳过（不重复启动）")
+        if self._manual_sync_pending:
+            self._manual_sync_pending=False
+            QMessageBox.information(self,"模拟同步","已有同步任务正在进行，本次手动同步跳过（同一时间不重复启动）。")
 
     # ---- 界面操作 ----
+    def _set_sync_btn_enabled(self,enabled):
+        """TP-UI-002：手动同步按钮防重复点击（同步期间禁用，结束/异常回调恢复）。"""
+        page=getattr(self,"sync_page",None)
+        btn=getattr(page,"sync_btn",None) if page is not None else None
+        if btn is not None: btn.setEnabled(enabled)
     def manual_sync(self):
         self._manual_sync_pending=True
         self._set_sync_summary("手动同步进行中…")
+        self._set_sync_btn_enabled(False)
         self.trigger_sync.emit()
     def open_node_config(self):
         NodeConfigDialog(self,self.node_service).exec()
@@ -746,6 +763,12 @@ class MainWindow(QMainWindow):
         enabled=bool(self.api_config.get_config().get("auto_sync_enabled",True))
         self.auto_sync_button.setText("暂停自动同步" if enabled else "恢复自动同步")
     def refresh(self):
+        """TP-UI-002-08：列表刷新统一异常处理（用户可读提示+技术日志），失败不崩溃。"""
+        try:
+            self._refresh_impl()
+        except Exception as exc:
+            report_error(self,"任务列表加载失败",exc)
+    def _refresh_impl(self):
         rows=self.service.search(status=self.status_filter.currentData(),
                                  group_keyword=self.group_search.text(),
                                  wxid_keyword=self.wxid_search.text(),
