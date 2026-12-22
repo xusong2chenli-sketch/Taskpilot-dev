@@ -118,6 +118,11 @@ class SyncService:
         """原始报文脱敏摘要：移除凭据类字段后 JSON 化，供追溯（不含 Key）。"""
         sensitive = {"api_key", "apikey", "token", "secret", "password", "authorization"}
         cleaned = {k: v for k, v in item.items() if str(k).lower() not in sensitive}
+        # TP-API-001-R1：真实适配器把原始报文保留在 record["raw"] 嵌套字典，
+        # 其中的凭据类字段同样必须移除（防 Key 随快照落库）；模拟记录无 raw 键不受影响。
+        if isinstance(cleaned.get("raw"), dict):
+            cleaned["raw"] = {k: v for k, v in cleaned["raw"].items()
+                              if str(k).lower() not in sensitive}
         try:
             return json.dumps(cleaned, ensure_ascii=False, default=str), "已移除凭据类字段（api_key/token 等）"
         except (TypeError, ValueError):
