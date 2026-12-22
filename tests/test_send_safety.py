@@ -37,7 +37,7 @@ from taskpilot.services.node_service import NodeService
 from taskpilot.services.review_service import (ReviewService, ACTION_CONFIRM_SENT,
                                                ACTION_CONFIRM_NOT_SENT)
 from taskpilot.services.scheduler import TaskScheduler
-from taskpilot.services.send_authorization import SendAuthorizationService
+from taskpilot.services.send_authorization import SendAuthorizationService, FENCE_KEY_PREFIX
 
 from test_reliability import BaseCase, FlakySender, fmt, NOW, PAST
 
@@ -117,6 +117,13 @@ def _raw_v0_db(path: Path) -> None:
     conn.execute("INSERT INTO send_logs(task_id,success,detail,simulated) VALUES(1,1,'v0 历史日志',1)")
     conn.commit()
     conn.close()
+
+
+def _stale_heartbeat(db, task_id, when_str):
+    """把任务活跃租约的心跳回填为指定时刻（模拟执行者崩溃/失联后心跳停止）。"""
+    with db.transaction() as c:
+        c.execute("UPDATE send_leases SET heartbeat_at=? WHERE task_id=? AND released_at IS NULL",
+                  (when_str, task_id))
 
 
 class MigrationV4Tests(unittest.TestCase):
@@ -307,13 +314,16 @@ class AuthorizationIdempotencyTests(BaseCase):
 class NodeChangeConcurrencyTests(BaseCase):
     """节点修改与发送并发：在途等待/超时转核验/修改互斥/异常释锁/历史保留。"""
 
-    def _inflight(self, tid):
-        """认领+授权+置 sending，模拟一个正在实际发送的在途任务。"""
+    def _inflight(self, tid, heartbeat_at=None):
+        """认领+授权+置 sending，模拟一个正在实际发送的在途任务。
+        heartbeat_at 非空时把租约心跳回填为该时刻（模拟执行者失联/崩溃）。"""
         token = self.repo.claim_task(tid, fmt(NOW))
         auth = SendAuthorizationService(self.db)
         ok, _, grant = auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok)
         auth.mark_sending(grant["execution_id"])
+        if heartbeat_at is not None:
+            _stale_heartbeat(self.db, tid, heartbeat_at)
         return token, grant
 
     def test_change_node_waits_inflight_safe_completion(self):
@@ -350,9 +360,9 @@ class NodeChangeConcurrencyTests(BaseCase):
         self.assertIsNone(self.repo.get_setting(NODE_CHANGE_LOCK_KEY))
 
     def test_change_node_timeout_converts_inflight_to_needs_review(self):
-        """在途发送等待超时：转 needs_review（不冒险重发），修改随后提交。"""
+        """在途发送等待超时且执行者心跳失联：转 needs_review（不冒险重发），修改随后提交。"""
         tid = self.make_task()
-        self._inflight(tid)
+        self._inflight(tid, heartbeat_at=fmt(NOW - timedelta(seconds=400)))
         result = self.node.change_node("wx_new", lease_wait_seconds=0.2)
         self.assertEqual(result["node"]["wxid"], "wx_new")
         row = self.repo.get(tid)
@@ -512,6 +522,8 @@ class CrashRecoverySafetyTests(BaseCase):
         ok, _, grant = auth.authorize(tid, token, self.NODE_WXID)
         self.assertTrue(ok)
         auth.mark_sending(grant["execution_id"])
+        # 崩溃后心跳停止：回填为认领时刻（已远超超时阈值），恢复扫描才应接管
+        _stale_heartbeat(self.db, tid, fmt(claimed_dt))
         return grant
 
     def test_crash_leftover_recovered_to_needs_review_with_lease_release(self):
@@ -561,6 +573,233 @@ class CrashRecoverySafetyTests(BaseCase):
             self.assertEqual(sched.run_due(now=NOW + timedelta(seconds=delta)), [])
         self.assertEqual(sender.calls, 0)
         self.assertEqual(self.repo.get(tid)["status"], "needs_review")
+
+
+class HeartbeatFencingTests(BaseCase):
+    """复审 P0-2：执行者心跳存活确认 + 隔离令牌 fencing + v4→v5 迁移。
+
+    核心不变量：
+    - 心跳新鲜（执行者存活）的长耗时发送不被超时恢复/节点修改误接管；
+    - 接管必轮换隔离令牌：旧执行者续租失败、finalize 失败、兜底释放不误伤新租约；
+    - 节点修改不无限阻塞：延长等待后强制接管转人工核验（宁可核验不重发）。
+    """
+
+    def _inflight(self, tid, claimed_dt=None):
+        claimed_dt = claimed_dt or NOW
+        token = self.repo.claim_task(tid, fmt(claimed_dt))
+        auth = SendAuthorizationService(self.db)
+        ok, _, grant = auth.authorize(tid, token, self.NODE_WXID)
+        self.assertTrue(ok)
+        auth.mark_sending(grant["execution_id"])
+        return auth, token, grant
+
+    def test_long_send_alive_heartbeat_not_taken_over(self):
+        """认领已超时但执行者心跳新鲜（长耗时真实发送）：不接管、不释放租约。"""
+        tid = self.make_task(external_task_id="EXT-ALIVE")
+        auth, token, grant = self._inflight(tid, claimed_dt=NOW - timedelta(seconds=400))
+        # 执行者存活：心跳刷新为当前真实时间（模拟发送线程持续续租）
+        self.assertTrue(auth.heartbeat(grant["lease_id"], grant["fence_token"]))
+        sched = TaskScheduler(self.repo, sender=FlakySender(fail_times=0))
+        self.assertEqual(sched.recover_stale(NOW), 0)
+        row = self.repo.get(tid)
+        self.assertEqual(row["status"], "sending")  # 仍在途，未被误接管
+        self.assertEqual(row["claimed_at"], token)
+        self.assertEqual(self.repo.active_lease_count(), 1)
+        self.assertEqual(self.repo.latest_execution(tid)["status"], "sending")
+        # 心跳陈旧（执行者失联）后才接管转核验
+        _stale_heartbeat(self.db, tid, fmt(NOW - timedelta(seconds=400)))
+        self.assertEqual(sched.recover_stale(NOW), 1)
+        self.assertEqual(self.repo.get(tid)["status"], "needs_review")
+        self.assertEqual(self.repo.active_lease_count(), 0)
+
+    def test_takeover_rotates_fence_old_executor_blocked(self):
+        """接管轮换隔离令牌：旧执行者续租失败、finalize 失败、不覆盖新状态。"""
+        tid = self.make_task()
+        auth, token, grant = self._inflight(tid, claimed_dt=NOW - timedelta(seconds=400))
+        _stale_heartbeat(self.db, tid, fmt(NOW - timedelta(seconds=400)))
+        self.assertFalse(auth.is_fenced(tid, grant["fence_token"]))
+        self.assertEqual(TaskScheduler(self.repo).recover_stale(NOW), 1)
+        # 旧令牌全部动作被 fencing 拦截
+        self.assertTrue(auth.is_fenced(tid, grant["fence_token"]))
+        self.assertFalse(auth.heartbeat(grant["lease_id"], grant["fence_token"]))
+        finalized = self.repo.finalize_task(
+            tid, token, "simulated", success=True, detail="旧执行者迟到结果",
+            attempt=grant["attempt"], execution_id=grant["execution_id"],
+            execution_status="simulated", lease_id=grant["lease_id"],
+            fence_token=grant["fence_token"])
+        self.assertFalse(finalized)
+        row = self.repo.get(tid)
+        self.assertEqual(row["status"], "needs_review")  # 新状态未被旧结果覆盖
+        self.assertEqual(self.repo.latest_execution(tid)["status"], "needs_review")
+
+    def test_old_executor_release_does_not_free_new_lease(self):
+        """接管后重新授权：旧执行者兜底释放（旧令牌）不得误释新执行者租约。"""
+        tid = self.make_task()
+        auth, token, grant = self._inflight(tid, claimed_dt=NOW - timedelta(seconds=400))
+        _stale_heartbeat(self.db, tid, fmt(NOW - timedelta(seconds=400)))
+        self.assertEqual(TaskScheduler(self.repo).recover_stale(NOW), 1)
+        # 人工确认未发送 → 重新入队 → 新授权（新执行序号+新令牌+新租约）
+        self.assertTrue(ReviewService(self.repo).confirm_not_sent(tid, "已核实未发出"))
+        token2 = self.repo.claim_task(tid, fmt(NOW))
+        ok, _, grant2 = auth.authorize(tid, token2, self.NODE_WXID)
+        self.assertTrue(ok)
+        self.assertEqual(grant2["attempt"], 2)
+        self.assertNotEqual(grant2["fence_token"], grant["fence_token"])
+        auth.mark_sending(grant2["execution_id"])
+        # 旧执行者迟到的兜底释放：只作用于自己的旧记录（已 needs_review，不被覆盖）
+        auth.release_abandoned(grant["execution_id"], grant["lease_id"],
+                               "旧执行者迟到兜底", fence_token=grant["fence_token"])
+        self.assertEqual(self.repo.active_lease_count(), 1)  # 新租约未被误释
+        self.assertEqual(self.repo.latest_execution(tid)["status"], "sending")
+        # 新执行者正常完成
+        self.assertTrue(self.repo.finalize_task(
+            tid, token2, "simulated", success=True, detail="[模拟发送] 完成",
+            attempt=grant2["attempt"], execution_id=grant2["execution_id"],
+            execution_status="simulated", lease_id=grant2["lease_id"],
+            fence_token=grant2["fence_token"]))
+        self.assertEqual(self.repo.active_lease_count(), 0)
+
+    def test_heartbeat_thread_beats_and_stops(self):
+        """心跳线程：发送期间持续续租；停止事件/被接管后不再续租。"""
+        tid = self.make_task()
+        auth, token, grant = self._inflight(tid)
+        auth_fast = SendAuthorizationService(self.db, heartbeat_interval=0.05)
+        before = self.repo.active_lease_heartbeat(tid)
+        stop = auth_fast.start_heartbeat(grant["lease_id"], grant["fence_token"])
+        try:
+            time.sleep(0.25)
+            after = self.repo.active_lease_heartbeat(tid)
+            self.assertIsNotNone(after)
+            self.assertGreaterEqual(after, before)  # 心跳时间戳前进（续租生效）
+            stop.set()
+            time.sleep(0.15)
+            frozen = self.repo.active_lease_heartbeat(tid)
+            time.sleep(0.15)
+            self.assertEqual(self.repo.active_lease_heartbeat(tid), frozen)  # 停止后不再续租
+        finally:
+            stop.set()
+        # 被接管（令牌轮换+租约释放）后心跳线程自动停跳：
+        # 旧令牌 is_fenced 为 True，心跳线程首次续租失败即退出
+        self.assertTrue(self.repo.finalize_task(
+            tid, token, "needs_review", success=False, detail="模拟接管转核验",
+            attempt=grant["attempt"], execution_id=grant["execution_id"],
+            execution_status="needs_review", lease_id=grant["lease_id"],
+            review_reason="模拟接管", fence_token=grant["fence_token"]))
+        with self.db.transaction() as c:
+            auth.rotate_fence(c, tid)
+        self.assertTrue(auth.is_fenced(tid, grant["fence_token"]))
+        stop2 = auth_fast.start_heartbeat(grant["lease_id"], grant["fence_token"])
+        time.sleep(0.2)  # 线程首次续租失败（租约已释放+令牌已轮换）自动退出
+        self.assertEqual(self.repo.active_lease_count(), 0)
+        stop2.set()
+
+    def test_node_change_waits_alive_executor_then_completes(self):
+        """节点修改遇到存活执行者：延长等待其安全完成，不误转核验。"""
+        tid = self.make_task()
+        auth, token, grant = self._inflight(tid)
+        stop = SendAuthorizationService(self.db, heartbeat_interval=0.05).start_heartbeat(
+            grant["lease_id"], grant["fence_token"])
+        errors, results = [], []
+
+        def changer():
+            try:
+                results.append(self.node.change_node("wx_new", lease_wait_seconds=0.2))
+            except Exception as e:  # pragma: no cover
+                errors.append(e)
+
+        t = threading.Thread(target=changer)
+        t.start()
+        time.sleep(0.5)  # 修改方已过首轮等待，进入存活延长等待窗口
+        self.assertEqual(self.repo.get(tid)["status"], "sending")  # 未被误接管
+        stop.set()
+        ok = self.repo.finalize_task(tid, token, "simulated", success=True,
+                                     detail="[模拟发送] 完成", attempt=grant["attempt"],
+                                     execution_id=grant["execution_id"],
+                                     execution_status="simulated", lease_id=grant["lease_id"],
+                                     fence_token=grant["fence_token"])
+        self.assertTrue(ok)
+        t.join(timeout=20)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(results[0]["node"]["wxid"], "wx_new")
+        self.assertEqual(self.repo.get(tid)["status"], "simulated")  # 安全完成，未转核验
+        self.assertEqual(self.repo.active_lease_count(), 0)
+        self.assertIsNone(self.repo.get_setting(NODE_CHANGE_LOCK_KEY))
+
+    def test_node_change_force_takeover_alive_after_extended_wait(self):
+        """延长等待后仍未完成：强制接管转核验+fencing，修改不无限阻塞。"""
+        tid = self.make_task()
+        auth, token, grant = self._inflight(tid)
+        auth_fast = SendAuthorizationService(self.db, heartbeat_interval=0.05)
+        stop = auth_fast.start_heartbeat(grant["lease_id"], grant["fence_token"])
+        try:
+            # heartbeat_interval=0.05 → 延长等待窗口 max(0.2, 0.1)=0.2s，
+            # 期间心跳持续新鲜，最终 force 接管（旧执行者被 fencing）
+            orig_init = SendAuthorizationService.__init__
+
+            def fast_init(self_, db, **kw):
+                kw.setdefault("heartbeat_interval", 0.05)
+                kw.setdefault("poll_interval", 0.02)
+                orig_init(self_, db, **kw)
+
+            with patch.object(SendAuthorizationService, "__init__", fast_init):
+                result = self.node.change_node("wx_new", lease_wait_seconds=0.2)
+        finally:
+            stop.set()
+        self.assertEqual(result["node"]["wxid"], "wx_new")
+        row = self.repo.get(tid)
+        self.assertEqual(row["status"], "needs_review")
+        self.assertIn("不确定", row["review_reason"])
+        self.assertEqual(self.repo.active_lease_count(), 0)
+        self.assertIsNone(self.repo.get_setting(NODE_CHANGE_LOCK_KEY))
+        # fencing：旧执行者迟到 finalize 必然失败，不覆盖核验状态
+        self.assertTrue(auth.is_fenced(tid, grant["fence_token"]))
+        self.assertFalse(self.repo.finalize_task(
+            tid, token, "simulated", success=True, detail="迟到结果",
+            attempt=grant["attempt"], execution_id=grant["execution_id"],
+            execution_status="simulated", lease_id=grant["lease_id"],
+            fence_token=grant["fence_token"]))
+        self.assertEqual(self.repo.get(tid)["status"], "needs_review")
+
+    def test_v4_to_v5_migration_zero_loss(self):
+        """v4 旧库升级 v5：租约增列、活跃租约回填心跳、历史数据零丢失、重开幂等。"""
+        path = Path(self.tmp.name) / "v4.db"
+        _raw_v3_db(path)
+        db4 = Database(path)  # 升级到当前版本后手工回退结构模拟 v4
+        repo4 = TaskRepository(db4)
+        tid = repo4.find_external("LEGACY-002")["id"]
+        token = repo4.claim_task(tid, fmt(NOW))
+        auth = SendAuthorizationService(db4)
+        ok, _, grant = auth.authorize(tid, token, "wx_legacy")
+        self.assertTrue(ok)
+        auth.mark_sending(grant["execution_id"])
+        # 构造真实 v4 结构：去掉 v5 两列（SQLite 3.35+ DROP COLUMN），版本回置 4
+        with db4.transaction() as c:
+            c.execute("ALTER TABLE send_leases DROP COLUMN heartbeat_at")
+            c.execute("ALTER TABLE send_leases DROP COLUMN fence_token")
+            c.execute("PRAGMA user_version = 4")
+        tasks_before = repo4.list_all()
+        logs_before = repo4.list_send_logs()
+        execs_before = repo4.list_executions(tid)
+        db5 = Database(path)  # 重新打开触发 v4→v5
+        repo5 = TaskRepository(db5)
+        with db5.transaction() as c:
+            self.assertEqual(get_user_version(c), 5)
+            cols = {r[1] for r in c.execute("PRAGMA table_info(send_leases)").fetchall()}
+            self.assertTrue({"heartbeat_at", "fence_token"} <= cols)
+            lease = c.execute("SELECT * FROM send_leases WHERE id=?",
+                              (grant["lease_id"],)).fetchone()
+            self.assertEqual(lease["heartbeat_at"], lease["acquired_at"])  # 活跃租约回填
+            self.assertIsNone(lease["fence_token"])  # 历史租约令牌为 NULL（无执行者声明）
+        self.assertEqual(repo5.list_all(), tasks_before)  # 历史零丢失零改动
+        self.assertEqual(repo5.list_send_logs(), logs_before)
+        self.assertEqual(repo5.list_executions(tid), execs_before)
+        db6 = Database(path)  # 重开幂等
+        with db6.transaction() as c:
+            self.assertEqual(get_user_version(c), 5)
+            lease2 = c.execute("SELECT * FROM send_leases WHERE id=?",
+                               (grant["lease_id"],)).fetchone()
+            self.assertEqual(dict(lease2), dict(lease))
 
 
 class ReviewServiceTests(BaseCase):

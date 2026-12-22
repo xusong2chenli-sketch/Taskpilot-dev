@@ -16,6 +16,9 @@
   execution_id/external_task_id 并回填历史日志的 external_task_id（只补空值）。
   node_config JSON 补 version 版本标识（旧值无 version 视为 1，节点变更后递增）。
   全部 ADD COLUMN / CREATE TABLE / 补值 DML，不修改、不删除任何既有行。
+- v5（0.1.5 复审修复）：send_leases 增列 heartbeat_at（执行者存活心跳）与
+  fence_token（隔离令牌）。活跃租约回填 heartbeat_at=acquired_at（视为刚续约，
+  避免升级瞬间误判失联）；历史已释放租约与全部任务/日志不改动。只增不改不删。
 
 迁移规则：
 - 旧库（user_version=0 且有 tasks 表）识别为 v1，先置 1 再逐级迁移（不得跳级）。
@@ -31,7 +34,7 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # 节点配置存储约定（0.1.4）：app_settings 单键 JSON，一次 UPSERT 原子写入，
 # 避免多键分写造成崩溃后半配置态。state: unconfigured/configured/pending_confirm。
@@ -204,8 +207,25 @@ def _migrate_3_to_4(conn: sqlite3.Connection) -> None:
                          (json.dumps(data, ensure_ascii=False), NODE_CONFIG_KEY))
     logger.info("迁移 v3→v4 完成：执行记录/租约/核验日志表、review_reason、日志外部标识回填、节点版本标识（既有数据保留）")
 
+def _migrate_4_to_5(conn: sqlite3.Connection) -> None:
+    """v4→v5（复审 P0-2）：租约心跳与隔离令牌。只增列/补空值，不删改既有行。
+
+    活跃租约（released_at IS NULL）回填 heartbeat_at=acquired_at：升级瞬间
+    视为刚续约，由执行者后续心跳接管或恢复扫描按超时判定，不误判失联。
+    历史已释放租约 heartbeat_at 保持 NULL（无执行者，无需心跳）。
+    """
+    lease_cols = _table_columns(conn, "send_leases")
+    if "heartbeat_at" not in lease_cols:
+        conn.execute("ALTER TABLE send_leases ADD COLUMN heartbeat_at TEXT")
+    if "fence_token" not in lease_cols:
+        conn.execute("ALTER TABLE send_leases ADD COLUMN fence_token TEXT")
+    conn.execute("""UPDATE send_leases SET heartbeat_at=acquired_at
+        WHERE released_at IS NULL AND heartbeat_at IS NULL""")
+    logger.info("迁移 v4→v5 完成：租约 heartbeat_at/fence_token（活跃租约回填心跳，既有数据保留）")
+
 # 迁移登记处：{目标版本: 迁移函数(conn)}
-_MIGRATIONS: dict = {2: _migrate_1_to_2, 3: _migrate_2_to_3, 4: _migrate_3_to_4}
+_MIGRATIONS: dict = {2: _migrate_1_to_2, 3: _migrate_2_to_3, 4: _migrate_3_to_4,
+                     5: _migrate_4_to_5}
 
 def apply_migrations(conn: sqlite3.Connection, schema_sql: str) -> int:
     """在已连接数据库上执行版本识别与迁移，返回最终 user_version。

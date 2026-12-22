@@ -117,25 +117,36 @@ class TaskRepository:
                       last_error: Optional[str] = None, retry_increment: bool = False,
                       execution_id: Optional[int] = None, execution_status: Optional[str] = None,
                       lease_id: Optional[int] = None, lease_reason: str = "finished",
-                      review_reason: Optional[str] = None) -> bool:
+                      review_reason: Optional[str] = None,
+                      fence_token: Optional[str] = None) -> bool:
         """终态事务：状态更新与发送日志写入在同一事务提交，保证一致性。
         条件 WHERE status='sending' AND claimed_at=凭据：任务被超时恢复接管后，
         旧执行流程的 finalize 失败（返回 False），不会覆盖新状态。
 
         0.1.5：传入 execution_id 时，同事务联动执行记录终态与租约释放
-        （任务状态/发送日志/执行记录/租约四者事务一致）；不传保持旧行为。"""
+        （任务状态/发送日志/执行记录/租约四者事务一致）；不传保持旧行为。
+        复审 P0-2：传入 fence_token 时主 UPDATE 追加隔离令牌条件（EXISTS 子查询，
+        与状态/凭据校验在同一条语句内原子完成）——任务被恢复扫描/节点修改接管后
+        令牌已轮换，旧执行者 finalize 直接失败（不覆盖新状态、不误释新租约）。"""
         with self.db.transaction() as c:
+            fence_cond, fence_params = "", ()
+            if fence_token is not None:
+                from .services.send_authorization import FENCE_KEY_PREFIX
+                fence_cond = " AND EXISTS(SELECT 1 FROM app_settings WHERE key=? AND value=?)"
+                fence_params = (FENCE_KEY_PREFIX + str(task_id), fence_token)
             cur = c.execute("""UPDATE tasks SET status=?, next_retry_at=?, last_error=?,
                     retry_count=retry_count+?, claimed_at=NULL, review_reason=?, updated_at=CURRENT_TIMESTAMP
-                WHERE id=? AND status='sending' AND claimed_at=?""",
+                WHERE id=? AND status='sending' AND claimed_at=?""" + fence_cond,
                 (status, next_retry_at, last_error, 1 if retry_increment else 0,
-                 review_reason, task_id, claim_token))
+                 review_reason, task_id, claim_token) + fence_params)
             if cur.rowcount == 0:
                 return False
             external_id = None
             if execution_id is not None:
                 row = c.execute("SELECT external_task_id FROM tasks WHERE id=?", (task_id,)).fetchone()
                 external_id = row["external_task_id"] if row else None
+                # 主 UPDATE 成功已原子证明凭据+隔离令牌有效（SQLite 写锁串行化，
+                # 接管无法插入本事务中间），执行记录/租约同事务无条件联动。
                 c.execute("""UPDATE send_executions SET status=?, detail=?, simulated=?,
                         finished_at=CURRENT_TIMESTAMP WHERE id=?""",
                           (execution_status or status, detail, int(simulated), execution_id))
@@ -190,6 +201,10 @@ class TaskRepository:
                 c.execute("""UPDATE send_leases SET released_at=CURRENT_TIMESTAMP,
                     release_reason='aborted_stale_recovery' WHERE task_id=? AND released_at IS NULL""",
                           (task_id,))
+                # fencing（复审 P0-2）：接管即轮换隔离令牌，旧执行者凭旧令牌
+                # 无法续租/覆盖新状态（finalize_task 同事务校验令牌）
+                from .services.send_authorization import SendAuthorizationService
+                SendAuthorizationService(self.db).rotate_fence(c, task_id)
             if log_detail is not None:
                 row = c.execute("SELECT retry_count FROM tasks WHERE id=?", (task_id,)).fetchone()
                 post_count = row["retry_count"] or 0
@@ -231,6 +246,13 @@ class TaskRepository:
         with self.db.transaction() as c:
             row = c.execute("SELECT COUNT(*) AS n FROM send_leases WHERE released_at IS NULL").fetchone()
         return int(row["n"])
+
+    def active_lease_heartbeat(self, task_id: int) -> Optional[str]:
+        """任务活跃租约的最近心跳时间（无活跃租约返回 None）。复审 P0-2。"""
+        with self.db.transaction() as c:
+            row = c.execute("""SELECT heartbeat_at FROM send_leases
+                WHERE task_id=? AND released_at IS NULL""", (task_id,)).fetchone()
+        return row["heartbeat_at"] if row else None
 
     def list_review_logs(self, task_id: Optional[int] = None) -> list[dict]:
         with self.db.transaction() as c:

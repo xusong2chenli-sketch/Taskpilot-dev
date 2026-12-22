@@ -17,6 +17,12 @@
   转 needs_review（结果不确定，宁可人工核验不冒险重发），随后才提交变更。
 - 异常安全：发送抛异常/终态写入失败时释放租约（release_abandoned）；
   程序崩溃遗留的活跃租约与 sending 任务由恢复扫描接管为 needs_review。
+- 执行者存活确认与 fencing（复审 P0-2）：租约携带 heartbeat_at（发送期间
+  心跳线程按 heartbeat_interval 续租）与 fence_token（隔离令牌）。
+  恢复扫描/节点修改只接管"心跳陈旧"的租约（执行者失联/崩溃）；心跳新鲜的
+  长耗时发送不被误接管。接管时释放旧租约并轮换任务隔离令牌（app_settings
+  fence:<task_id>）；旧执行者凭旧令牌续租失败即知被接管（is_fenced），
+  finalize_task 同事务校验令牌，被接管旧执行者无法覆盖新任务状态或误释新租约。
 
 边界声明：本轮为本地幂等保护基础 + 模拟发送。鼠标键盘模拟/真实企业微信
 发送无法保证端到端 exactly-once：发送成功后、记录成功前崩溃，结果仍不确定，
@@ -25,7 +31,9 @@
 import json
 import logging
 import sqlite3
+import threading
 import time
+import uuid
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -36,6 +44,9 @@ logger = logging.getLogger(__name__)
 
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
+# 任务隔离令牌存储键前缀（app_settings）：接管时轮换，fencing 校验用。
+FENCE_KEY_PREFIX = "fence:"
+
 def _now_str() -> str:
     return datetime.now().strftime(_TIME_FORMAT)
 
@@ -43,10 +54,12 @@ class SendAuthorizationService:
     """发送授权/租约的唯一入口。调度器与节点服务共用，禁止绕过本服务直写租约。"""
 
     def __init__(self, db: Database, lease_wait_seconds: float = 10.0,
-                 poll_interval: float = 0.05):
+                 poll_interval: float = 0.05, heartbeat_interval: float = 5.0):
         self.db = db
         self.lease_wait_seconds = lease_wait_seconds
         self.poll_interval = poll_interval
+        # 心跳间隔须显著小于认领超时阈值（默认 300s），长耗时发送不被误判失联
+        self.heartbeat_interval = heartbeat_interval
 
     # ---- 授权 ----
 
@@ -104,14 +117,22 @@ class SendAuthorizationService:
                 # UNIQUE(task_id,attempt) 或在途唯一索引冲突：重复调度不产生重复授权
                 return False, f"任务 {task_id} 第 {attempt} 次执行已有授权/在途记录（幂等防重，拒绝重复授权）", None
             execution_id = int(cur.lastrowid)
+            # 隔离令牌（复审 P0-2）：每次授权生成新令牌，接管时轮换使旧令牌失效
+            fence_token = uuid.uuid4().hex
+            acquired = _now_str()
             cur = c.execute("""INSERT INTO send_leases
-                (task_id,execution_id,node_wxid,node_version,acquired_at)
-                VALUES(?,?,?,?,?)""",
-                            (task_id, execution_id, node["wxid"], version, _now_str()))
+                (task_id,execution_id,node_wxid,node_version,acquired_at,heartbeat_at,fence_token)
+                VALUES(?,?,?,?,?,?,?)""",
+                            (task_id, execution_id, node["wxid"], version, acquired,
+                             acquired, fence_token))
             lease_id = int(cur.lastrowid)
+            c.execute("""INSERT INTO app_settings(key,value) VALUES(?,?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
+                      (FENCE_KEY_PREFIX + str(task_id), fence_token))
         grant = {"execution_id": execution_id, "lease_id": lease_id,
                  "node_wxid": node["wxid"], "node_version": version,
-                 "idempotency_key": idem_key, "attempt": attempt}
+                 "idempotency_key": idem_key, "attempt": attempt,
+                 "fence_token": fence_token}
         return True, "", grant
 
     def mark_sending(self, execution_id: int) -> None:
@@ -120,18 +141,87 @@ class SendAuthorizationService:
             c.execute("UPDATE send_executions SET status='sending' WHERE id=? AND status='authorized'",
                       (execution_id,))
 
+    # ---- 心跳与 fencing（复审 P0-2） ----
+
+    def heartbeat(self, lease_id: int, fence_token: str) -> bool:
+        """执行者存活续租：仅当租约仍活跃且隔离令牌未被轮换时更新心跳。
+
+        返回 False 表示已被接管（fencing）：旧执行者必须停止后续动作，
+        不得再写任务终态或释放租约（可能误释新执行者的租约）。"""
+        with self.db.transaction() as c:
+            cur = c.execute("""UPDATE send_leases SET heartbeat_at=?
+                WHERE id=? AND released_at IS NULL AND fence_token=?""",
+                            (_now_str(), lease_id, fence_token))
+            return cur.rowcount > 0
+
+    def is_fenced(self, task_id: int, fence_token: str) -> bool:
+        """当前隔离令牌是否已不等于本执行者令牌（被恢复扫描/节点修改接管）。"""
+        with self.db.transaction() as c:
+            row = c.execute("SELECT value FROM app_settings WHERE key=?",
+                            (FENCE_KEY_PREFIX + str(task_id),)).fetchone()
+        return row is None or row["value"] != fence_token
+
+    def rotate_fence(self, conn, task_id: int) -> str:
+        """接管时轮换任务隔离令牌（调用方保证 conn 在事务中），旧令牌立即失效。"""
+        token = uuid.uuid4().hex
+        conn.execute("""INSERT INTO app_settings(key,value) VALUES(?,?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
+                     (FENCE_KEY_PREFIX + str(task_id), token))
+        return token
+
+    def lease_alive(self, conn, task_id: int, now_dt: datetime, timeout_seconds: int) -> bool:
+        """活跃租约的执行者是否仍存活（心跳在超时阈值内）。无活跃租约返回 False。
+
+        心跳为 NULL 视为陈旧（v5 迁移已为活跃租约回填，NULL 仅异常数据）。
+        恢复扫描与节点修改据此区分"执行者失联可接管"与"长耗时发送仍在进行"。"""
+        cutoff = (now_dt - timedelta(seconds=timeout_seconds)).strftime(_TIME_FORMAT)
+        row = conn.execute("""SELECT heartbeat_at FROM send_leases
+            WHERE task_id=? AND released_at IS NULL""", (task_id,)).fetchone()
+        if row is None:
+            return False
+        hb = row["heartbeat_at"]
+        return bool(hb) and hb >= cutoff
+
+    def start_heartbeat(self, lease_id: int, fence_token: str) -> threading.Event:
+        """启动发送期间心跳线程（daemon），返回停止事件。
+
+        续租失败（被接管/租约已释放）自动停跳；调用方发送结束后必须 set 停止。
+        心跳只写租约 heartbeat_at，不触碰任务状态与发送内容。"""
+        stop = threading.Event()
+
+        def _beat():
+            while not stop.wait(self.heartbeat_interval):
+                try:
+                    if not self.heartbeat(lease_id, fence_token):
+                        logger.warning("租约 %s 心跳失败（已被接管或释放），停止心跳", lease_id)
+                        return
+                except Exception:  # noqa: BLE001 —— 心跳异常不得影响发送主流程
+                    logger.exception("租约 %s 心跳写入异常", lease_id)
+                    return
+
+        threading.Thread(target=_beat, name=f"lease-heartbeat-{lease_id}", daemon=True).start()
+        return stop
+
     # ---- 释放与异常安全 ----
 
-    def release_abandoned(self, execution_id: int, lease_id: int, reason: str) -> bool:
+    def release_abandoned(self, execution_id: int, lease_id: int, reason: str,
+                          fence_token: Optional[str] = None) -> bool:
         """发送异常/终态写入失败后的兜底释放：仅当执行仍在途时置 aborted 并释放租约。
 
-        已被 finalize/恢复接管处理过的记录不会被覆盖（条件更新）。"""
+        已被 finalize/恢复接管处理过的记录不会被覆盖（条件更新）。
+        传入 fence_token 时按令牌条件释放：被接管后旧令牌已轮换，
+        不会误释新执行者的租约（复审 P0-2）。"""
         with self.db.transaction() as c:
             cur = c.execute("""UPDATE send_executions SET status='aborted', detail=?,
                     finished_at=CURRENT_TIMESTAMP
                 WHERE id=? AND status IN ('authorized','sending')""", (reason, execution_id))
-            c.execute("""UPDATE send_leases SET released_at=CURRENT_TIMESTAMP, release_reason=?
-                WHERE id=? AND released_at IS NULL""", (reason, lease_id))
+            if fence_token is not None:
+                c.execute("""UPDATE send_leases SET released_at=CURRENT_TIMESTAMP, release_reason=?
+                    WHERE id=? AND released_at IS NULL AND fence_token=?""",
+                          (reason, lease_id, fence_token))
+            else:
+                c.execute("""UPDATE send_leases SET released_at=CURRENT_TIMESTAMP, release_reason=?
+                    WHERE id=? AND released_at IS NULL""", (reason, lease_id))
             return cur.rowcount > 0
 
     def release_task_inflight(self, task_id: int, reason: str) -> None:
@@ -158,18 +248,29 @@ class SendAuthorizationService:
                 return False
             time.sleep(self.poll_interval)
 
-    def abort_inflight_to_review(self, reason: str) -> int:
-        """把仍在途（持有活跃租约）的任务转 needs_review：结果不确定，等待人工核验。
+    def abort_inflight_to_review(self, reason: str, now_dt: Optional[datetime] = None,
+                                 timeout_seconds: Optional[int] = None,
+                                 force: bool = False) -> int:
+        """把在途任务转 needs_review：结果不确定，等待人工核验。
 
+        复审 P0-2：默认只接管执行者已失联（心跳陈旧）的租约；心跳仍新鲜的
+        在途发送不接管（执行者存活，可能正在长耗时发送），由调用方继续等待。
+        force=True 为节点修改延长等待后的最终强制接管：跳过存活检查全部转核验，
+        同时轮换隔离令牌——旧执行者 finalize 必然失败、无法覆盖新状态；
+        物理发送可能已发出，由人工核验兜底（宁可核验不冒险重发）。
         单事务逐任务：条件 UPDATE tasks（仅 sending）→执行记录 needs_review→
-        租约释放（aborted）→恢复日志。返回转换数量。绝不自动重新入队。
-        """
+        租约释放（aborted）+隔离令牌轮换（旧执行者 fencing）→恢复日志。
+        返回转换数量。绝不自动重新入队。"""
+        now_dt = now_dt or datetime.now()
+        timeout = timeout_seconds if timeout_seconds is not None else 300
         converted = 0
         with self.db.transaction() as c:
             rows = c.execute("""SELECT t.id, t.claimed_at FROM tasks t
                 JOIN send_leases l ON l.task_id=t.id AND l.released_at IS NULL
                 WHERE t.status='sending'""").fetchall()
             for r in rows:
+                if not force and self.lease_alive(c, r["id"], now_dt, timeout):
+                    continue  # 执行者心跳新鲜：不接管，继续等待安全完成
                 cur = c.execute("""UPDATE tasks SET status='needs_review', review_reason=?,
                         last_error=?, next_retry_at=NULL, claimed_at=NULL, updated_at=CURRENT_TIMESTAMP
                     WHERE id=? AND status='sending'""", (reason, reason, r["id"]))
@@ -181,6 +282,7 @@ class SendAuthorizationService:
                 c.execute("""UPDATE send_leases SET released_at=CURRENT_TIMESTAMP,
                     release_reason='aborted_node_change' WHERE task_id=? AND released_at IS NULL""",
                           (r["id"],))
+                self.rotate_fence(c, r["id"])
                 c.execute("""INSERT INTO send_logs(task_id,success,detail,simulated,attempt)
                     SELECT ?,0,?,1,COALESCE(retry_count,0)+1 FROM tasks WHERE id=?""",
                           (r["id"], reason, r["id"]))

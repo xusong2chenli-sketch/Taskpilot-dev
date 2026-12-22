@@ -190,8 +190,27 @@ class NodeService:
             wait = auth.lease_wait_seconds if lease_wait_seconds is None else lease_wait_seconds
             waited = auth.wait_leases_drained(wait)
             if not waited:
+                # 复审 P0-2：先只接管执行者心跳失联的在途发送；心跳仍新鲜
+                # （执行者存活、长耗时发送）给延长等待窗口，不冒险打断。
+                from datetime import datetime as _dt
+                from ..repository import TaskRepository
+                from .settings_service import SettingsService
+                repo = TaskRepository(self.db)
+                timeout = SettingsService(repo).get_claim_timeout()
                 converted = auth.abort_inflight_to_review(
-                    f"节点修改等待在途发送超时（{old_wxid} → {new_wxid}），发送结果不确定，转人工核验")
+                    f"节点修改等待在途发送超时（{old_wxid} → {new_wxid}），执行者失联，发送结果不确定，转人工核验",
+                    now_dt=_dt.now(), timeout_seconds=timeout)
+                if repo.active_lease_count() > 0:
+                    # 仍有在途（执行者存活或期间新租约）：延长等待其安全完成
+                    waited = auth.wait_leases_drained(max(wait, auth.heartbeat_interval * 2))
+                    if not waited:
+                        # 最终强制接管（force）：节点修改不得无限阻塞。fencing 轮换
+                        # 隔离令牌后旧执行者 finalize 必然失败、无法覆盖新状态；
+                        # 物理发送可能已发出，一律转人工核验兜底（宁可核验不重发）。
+                        converted += auth.abort_inflight_to_review(
+                            f"节点修改延长等待后在途发送仍未完成（{old_wxid} → {new_wxid}），"
+                            "强制接管转人工核验（隔离令牌已轮换，旧执行者禁止写入），发送结果不确定",
+                            force=True)
                 logger.warning("节点修改：在途发送等待超时，%s 条任务转人工核验", converted)
             # ③ 提交变更（单事务：配置+档案+清扫+删锁）
             with self.db.transaction() as c:

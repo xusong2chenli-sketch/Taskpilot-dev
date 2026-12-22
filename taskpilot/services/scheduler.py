@@ -17,6 +17,8 @@
   以认领凭据做条件校验，被恢复接管后旧执行流程无法覆盖新状态；
 - 超时 sending 一律转 needs_review，绝不自动重发：真实发送可能已发出但
   未记录成功，宁可等待人工核验也不冒险重复发送（任务书最终原则）；
+  复审 P0-2：接管前确认执行者心跳失联（存活长耗时发送不接管），
+  接管轮换隔离令牌，被接管旧执行者无法覆盖新状态（fencing）；
 - needs_review 不被 due/retry_ready/claim 任何路径领取，只能人工核验流转。
 
 边界：本轮仍为模拟发送。本地幂等基础不等于端到端 exactly-once；
@@ -68,7 +70,12 @@ class TaskScheduler:
         0.1.5（任务书 P0）：超时任务的实际发送结果无法确认——消息可能已成功
         发出但程序在记录成功前崩溃。一律转 needs_review 等待人工核验，
         绝不自动恢复为 retry_wait/failed 后重发。恢复同事务联动执行记录
-        置 needs_review、活跃租约释放、恢复日志写入。返回接管数量。"""
+        置 needs_review、活跃租约释放、隔离令牌轮换、恢复日志写入。返回接管数量。
+
+        复审 P0-2：接管前必须确认执行者已失联——活跃租约心跳仍在超时阈值内
+        （执行者存活，可能正在长耗时真实发送）时不接管、不释放租约；
+        只有心跳陈旧（执行者崩溃/失联）才接管。被接管旧执行者凭旧隔离令牌
+        无法续租或覆盖新状态（fencing）。"""
         timeout = self.settings.get_claim_timeout()
         cutoff = (now_dt - timedelta(seconds=timeout)).strftime(SCHEDULED_AT_FORMAT)
         # 崩溃遗留的节点修改锁一并清理（持有超时说明修改方已崩溃）
@@ -76,7 +83,13 @@ class TaskScheduler:
         recovered = 0
         for task in self.repo.stale_sending(cutoff):
             token = task["claimed_at"]
-            reason = ("执行超时或异常中断（认领超时），实际发送结果无法确认，"
+            with self.repo.db.transaction() as c:
+                alive = self.auth.lease_alive(c, task["id"], now_dt, timeout)
+            if alive:
+                logger.info("任务 %s 认领超时但执行者心跳存活（长耗时发送），不接管、不释放租约",
+                            task["id"])
+                continue
+            reason = ("执行超时或异常中断（认领超时且执行者心跳失联），实际发送结果无法确认，"
                       "已转人工核验；确认未发送后方可重新入队")
             ok = self.repo.recover_stale_task(task["id"], token, "needs_review",
                                               last_error=reason, retry_increment=False,
@@ -150,9 +163,13 @@ class TaskScheduler:
                 #    异常安全：任何异常都释放租约；发送器抛异常视为结果不确定
                 #    → needs_review（可能已发出但未记录，宁可核验不冒险重发）。
                 self.auth.mark_sending(grant["execution_id"])
+                # 复审 P0-2：发送期间心跳续租证明执行者存活（长耗时真实发送
+                # 不被超时恢复误接管）；发送结束/异常必须停止心跳。
+                stop_hb = self.auth.start_heartbeat(grant["lease_id"], grant["fence_token"])
                 try:
                     result = self.sender.send(row["wxid"], row["group_name"], row["message"])
                 except Exception as exc:  # noqa: BLE001 —— 发送器异常必须兜底释放授权
+                    stop_hb.set()
                     reason = f"发送器异常，实际发送结果不确定：{exc}；已转人工核验"
                     logger.exception("任务 %s 发送异常，转人工核验", task_id)
                     self.repo.finalize_task(task_id, token, "needs_review", success=False,
@@ -160,10 +177,11 @@ class TaskScheduler:
                                             execution_id=grant["execution_id"],
                                             execution_status="needs_review",
                                             lease_id=grant["lease_id"], lease_reason="aborted_exception",
-                                            review_reason=reason)
+                                            review_reason=reason, fence_token=grant["fence_token"])
                     outcomes.append({"task_id": task_id, "success": False, "detail": reason,
                                      "simulated": True, "status": "needs_review"})
                     continue
+                stop_hb.set()
                 detail = result.detail
 
                 # ⑦ 终态事务：任务状态+日志+执行记录+租约释放同事务提交，凭据条件防覆盖
@@ -181,11 +199,14 @@ class TaskScheduler:
                                                     last_error=last_error, retry_increment=incr,
                                                     execution_id=grant["execution_id"],
                                                     execution_status=status,
-                                                    lease_id=grant["lease_id"])
+                                                    lease_id=grant["lease_id"],
+                                                    fence_token=grant["fence_token"])
                 if not finalized:
-                    # 已被恢复扫描/节点修改接管：兜底释放在途记录（条件更新，不覆盖新状态）
+                    # 已被恢复扫描/节点修改接管：兜底释放在途记录（令牌条件更新，
+                    # 不覆盖新状态、不误释新执行者租约）
                     self.auth.release_abandoned(grant["execution_id"], grant["lease_id"],
-                                                "终态写入失败（任务已被接管），释放授权")
+                                                "终态写入失败（任务已被接管），释放授权",
+                                                fence_token=grant["fence_token"])
                     logger.warning("任务 %s 终态写入失败（已被恢复扫描接管），丢弃本次结果", task_id)
                     continue
                 logger.info("任务 %s 执行完成：status=%s attempt=%s simulated=%s execution=%s",

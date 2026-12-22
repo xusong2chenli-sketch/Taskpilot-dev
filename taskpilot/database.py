@@ -75,6 +75,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_exec_inflight ON send_executions(task_id)
 CREATE INDEX IF NOT EXISTS idx_exec_external ON send_executions(external_task_id);
 -- 0.1.5 v4：发送授权租约。released_at IS NULL 即活跃租约；
 -- 节点修改必须等待活跃租约安全完成或转人工核验，不得绕过在途发送保护。
+-- 0.1.5 v5（复审 P0-2）：heartbeat_at 执行者存活心跳；fence_token 隔离令牌
+-- （接管时轮换，被接管旧执行者凭旧令牌无法续租/覆盖新状态）。
 CREATE TABLE IF NOT EXISTS send_leases (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  task_id INTEGER NOT NULL,
@@ -84,6 +86,8 @@ CREATE TABLE IF NOT EXISTS send_leases (
  acquired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  released_at TEXT,
  release_reason TEXT,
+ heartbeat_at TEXT,
+ fence_token TEXT,
  FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE,
  FOREIGN KEY(execution_id) REFERENCES send_executions(id) ON DELETE CASCADE
 );
