@@ -518,11 +518,22 @@ class FaultInjectionTests(HttpPlatformBase):
 
 class ApiModeAndConnectionTests(HttpPlatformBase):
     def test_default_mode_mock_and_real_rejected(self):
+        # 【书面豁免 TP-API-001-R1】0.1.8 原断言：real 模式一律拒绝（占位未适配）。
+        # R1 已实现真实只读适配：未配置地址/Key 时仍拒绝（安全门控保留），
+        # 配置齐备后允许切 real（connection_state=real_configured，未验证连接）。
+        # 豁免依据：TP-API-001-R1 任务书 §二/§六；详见交付文档已知问题与豁免清单。
         self.assertEqual(self.api_config.get_config()["api_mode"], "mock")
         with self.assertRaises(ValueError):
-            self.api_config.set_api_mode("real")
+            self.api_config.set_api_mode("real")  # 未配置：仍拒绝
         with self.assertRaises(ValueError):
             self.api_config.set_api_mode("bogus")
+        self.assertEqual(self.api_config.get_config()["api_mode"], "mock")
+        self.api_config.save_config(self.base, TEST_KEY)
+        config = self.api_config.set_api_mode("real")  # 配置齐备：R1 允许
+        self.assertEqual(config["api_mode"], "real")
+        self.assertEqual(config["connection_state"], "real_configured")
+        self.assertIsNone(config["incremental_cursor"])  # 换模式清游标
+        self.api_config.set_api_mode("mock")
         self.assertEqual(self.api_config.get_config()["api_mode"], "mock")
 
     def test_test_mock_connection_ok(self):
@@ -565,10 +576,17 @@ class ApiModeAndConnectionTests(HttpPlatformBase):
         self.assertIn("尚未配置真实接口", result["message"])
 
     def test_real_adapter_placeholder_rejects(self):
+        # 【书面豁免 TP-API-001-R1】0.1.8 原断言：RealApiAdapter 占位抛
+        # NotImplementedError。R1 已实现只读适配：未配置 Key 时抛 SyncError
+        # （FORMAT，"API Key 未配置"）且绝不发出网络请求（安全防护保留）。
+        # 豁免依据：TP-API-001-R1 任务书 §二；真实适配行为由
+        # tests/test_real_api_tp001r1.py 本地桩服务专项覆盖。
         adapter = RealApiAdapter()
         self.assertFalse(adapter.simulated)
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(SyncError) as ctx:
             adapter.fetch_tasks()
+        self.assertEqual(ctx.exception.kind, SyncErrorKind.FORMAT)
+        self.assertIn("API Key 未配置", str(ctx.exception))
 
 
 # ---------------------------------------------------------------- ⑯⑰ UI 手动/自动同步（offscreen）
@@ -635,13 +653,17 @@ class UiHttpSyncTests(unittest.TestCase):
         self.assertIsInstance(self.win.sync.adapter, HttpMockApiAdapter)
 
     def test_mode_combo_and_banner(self):
+        # 【书面豁免 TP-API-001-R1】0.1.8 原断言：真实模式下拉项禁用
+        # （real_item.isEnabled()==False，占位未适配）。R1 真实只读适配已实现，
+        # 下拉项启用；是否可切换仍由服务层门控（须地址+Key 齐备）。
+        # 豁免依据：TP-API-001-R1 任务书 §二/§六。
         page = self.win.pages["sync"]
         page.refresh()
         self.assertEqual(page.api_mode.currentData(Qt.UserRole), "mock")
         model = page.api_mode.model()
         real_item = model.item(1)
-        self.assertFalse(real_item.isEnabled())  # 真实模式禁用
-        self.assertIn("不是真实业务平台", page.mock_banner.text())
+        self.assertTrue(real_item.isEnabled())  # R1：真实只读模式可选
+        self.assertIn("不是真实业务平台", page.mock_banner.text())  # mock 模式横幅保留
 
     def test_ui_manual_sync_via_http(self):
         self.win.switch_page("sync")
