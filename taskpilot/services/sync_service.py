@@ -1,13 +1,17 @@
-"""API 同步模块（0.1.1）。
+"""API 同步模块（0.1.1 起，0.1.6 TP-016 完善）。
 
 真实性说明：外部业务平台 API 资料尚未提供，本模块只包含：
 - TaskSourceAdapter 抽象适配器接口（真实平台接入时实现 fetch_tasks 即可替换）；
 - MockTaskAdapter 模拟数据源（明确标注模拟，不代表真实连通）；
-- 错误分类、字段校验、去重与入库统计。
+- 错误分类、字段校验、去重与入库统计；
+- 0.1.6：七项同步统计、外部任务标准快照（task_external_meta）、外部状态
+  映射落库、节点修改期间拒绝导入、同一时间禁止重复同步（服务层互斥锁）。
 不得据此声称已接通外部业务平台。
 """
+import json
 import logging
 import sqlite3
+import threading
 from abc import ABC, abstractmethod
 from datetime import datetime
 from enum import Enum
@@ -82,22 +86,71 @@ class SyncService:
     注入 MockTaskAdapter 时执行的是明确标注的模拟同步。"""
 
     def __init__(self, repo: TaskRepository, adapter: Optional[TaskSourceAdapter] = None,
-                 node_service: Optional[NodeService] = None):
+                 node_service: Optional[NodeService] = None,
+                 api_config=None, task_group=None, status_service=None):
         self.repo = repo
         self.adapter = adapter
         # 0.1.4 单机单节点：同步导入必须与本机唯一节点 wxid 精确匹配（P0-03）
         self.node = node_service or NodeService(repo.db)
+        # 0.1.6 TP-016：可选注入配置/状态服务（缺省自建，旧调用不受影响）
+        if api_config is None:
+            from .api_config_service import ApiConfigService
+            api_config = ApiConfigService(repo)
+        if task_group is None:
+            from .task_group_service import TaskGroupService
+            task_group = TaskGroupService(repo)
+        if status_service is None:
+            from .external_status_service import ExternalStatusService
+            status_service = ExternalStatusService(repo)
+        self.api_config = api_config
+        self.task_group = task_group
+        self.status_service = status_service
+        # 同一时间禁止重复启动多个同步任务（服务层互斥；workers 另有 _busy 防重入）
+        self._sync_lock = threading.Lock()
+
+    def _node_change_locked(self) -> bool:
+        """节点修改进行中（0.1.5 互斥锁存在）：导入拒绝，避免半配置态入库。"""
+        from ..migrations import NODE_CHANGE_LOCK_KEY
+        return self.repo.get_setting(NODE_CHANGE_LOCK_KEY) is not None
+
+    @staticmethod
+    def _redacted_raw(item: dict) -> tuple:
+        """原始报文脱敏摘要：移除凭据类字段后 JSON 化，供追溯（不含 Key）。"""
+        sensitive = {"api_key", "apikey", "token", "secret", "password", "authorization"}
+        cleaned = {k: v for k, v in item.items() if str(k).lower() not in sensitive}
+        try:
+            return json.dumps(cleaned, ensure_ascii=False, default=str), "已移除凭据类字段（api_key/token 等）"
+        except (TypeError, ValueError):
+            return "", "原始报文无法序列化，仅保留标准字段快照"
 
     def import_tasks(self, records, detailed: bool = False) -> dict:
         """校验、去重并入库。
 
         返回 {"inserted", "skipped", "skipped_wxid_mismatch", "skipped_wxid_empty"}：
-        skipped 为兼容口径合计（重复/缺 ID/缺必填/wxid 不匹配/wxid 为空/节点未配置）；
-        0.1.4 新增两个独立计数区分 wxid 不匹配与 wxid 为空（均计入 skipped，不算成功导入）。
-        detailed=True 时额外返回 failed 计数、逐条失败原因 errors 与 simulated 标注。"""
+        skipped 为兼容口径合计（重复/缺 ID/缺必填/wxid 不匹配/wxid 为空/节点未配置/
+        节点修改中拒绝）；0.1.4 新增两个独立计数区分 wxid 不匹配与 wxid 为空。
+        detailed=True 时额外返回 0.1.6 七项统计细分（fetched/skipped_duplicate/
+        skipped_format/skipped_node_change）、failed 计数、逐条原因 errors 与
+        simulated 标注。单条失败不丢批；同步失败不破坏已有任务。"""
+        records = list(records)
+        fetched = len(records)
         inserted, skipped, failed = 0, 0, 0
         skipped_wxid_mismatch, skipped_wxid_empty = 0, 0
+        skipped_duplicate, skipped_format, skipped_node_change = 0, 0, 0
+        status_changes = 0
         errors: list[dict] = []
+        # 0.1.6：节点修改期间整批拒绝导入（不入库、不破坏已有任务）
+        if self._node_change_locked():
+            reason = "节点修改进行中，本批同步拒绝导入（修改完成后重新同步）"
+            logger.warning("同步导入拒绝：%s（获取 %s 条）", reason, fetched)
+            stats = {"inserted": 0, "skipped": fetched,
+                     "skipped_wxid_mismatch": 0, "skipped_wxid_empty": 0}
+            if not detailed:
+                return stats
+            return {**stats, "fetched": fetched, "failed": 0,
+                    "skipped_duplicate": 0, "skipped_format": 0, "skipped_node_change": fetched,
+                    "errors": [{"kind": "node_change", "reason": reason}],
+                    "simulated": bool(self.adapter is None or self.adapter.simulated)}
         for index, item in enumerate(records):
             if not isinstance(item, dict):
                 failed += 1
@@ -106,21 +159,48 @@ class SyncService:
             external_id = str(item.get("external_task_id", "")).strip()
             if not external_id:
                 skipped += 1
+                skipped_format += 1
                 errors.append({"index": index, "kind": SyncErrorKind.FORMAT.value, "reason": "缺少外部任务 ID，按规范拒绝"})
                 continue
-            if self.repo.find_external(external_id):
+            existing = self.repo.find_external(external_id)
+            if existing:
                 skipped += 1
+                skipped_duplicate += 1
                 errors.append({"index": index, "external_task_id": external_id,
                                "kind": SyncErrorKind.DUPLICATE.value, "reason": "外部任务 ID 已存在"})
+                # 0.1.6 §7：重复同步时处理外部状态变化（暂停/停止等）。
+                # 条件落库：sending/needs_review/终态不打断（遵守发送保护）；
+                # 状态同步异常保留原状态。去重语义不变，不重复入库。
+                new_external = str(item.get("status", "") or "").strip().lower()
+                if new_external and new_external != (existing.get("external_status") or ""):
+                    try:
+                        outcome = self.status_service.apply_external_status(
+                            existing["id"], new_external, source="api",
+                            reason="重复同步检测到外部状态变化")
+                        if outcome.get("changed"):
+                            status_changes += 1
+                    except Exception as e:
+                        logger.error("外部状态同步异常（任务 %s 保留原状态）：%s", existing["id"], e)
                 continue
             raw_wxid = item.get("wxid")
             # NULL/缺 key → 空串（不得把 None 转成字面量 "None" 参与匹配）
+            # 0.1.6：外部标准字段透传（title/外部状态/外部创建更新时间）；
+            # group_name 保留外部平台原始群名，不与默认 API 任务群名自动等同。
+            external_status = str(item.get("status", "") or "pending").strip().lower() or "pending"
+            local_status, status_note = self.status_service.initial_local_status(external_status)
             task = Task(external_task_id=external_id, wxid="" if raw_wxid is None else str(raw_wxid),
                         group_name=str(item.get("group_name", "")).strip(),
                         message=str(item.get("message", "")).strip(),
-                        scheduled_at=str(item.get("scheduled_at", "")), source="api")
+                        scheduled_at=str(item.get("scheduled_at", "")), source="api",
+                        title=str(item.get("title", "") or "").strip(),
+                        external_status=external_status, status=local_status,
+                        external_created_at=str(item.get("created_at", "") or "") or None,
+                        external_updated_at=str(item.get("updated_at", "") or "") or None,
+                        synced_at=datetime.now().strftime(SCHEDULED_AT_FORMAT),
+                        sync_error=status_note or None)
             if not task.group_name or not task.message:
                 skipped += 1
+                skipped_format += 1
                 errors.append({"index": index, "external_task_id": external_id,
                                "kind": SyncErrorKind.FORMAT.value, "reason": "群名称或消息内容为空"})
                 continue
@@ -156,35 +236,82 @@ class SyncService:
                 new_id = None
             if new_id is None:
                 skipped += 1
+                skipped_duplicate += 1
                 errors.append({"index": index, "external_task_id": external_id,
                                "kind": SyncErrorKind.DUPLICATE.value,
                                "reason": "外部任务 ID 已存在（并发去重）"})
                 continue
             inserted += 1
-        logger.info("同步入库：inserted=%s skipped=%s（wxid不匹配=%s wxid为空=%s）failed=%s",
-                    inserted, skipped, skipped_wxid_mismatch, skipped_wxid_empty, failed)
+            # 0.1.6：外部任务标准快照（追溯）+ 初始状态日志。快照失败不影响已入库任务。
+            try:
+                raw_json, redact_note = self._redacted_raw(item)
+                self.repo.upsert_external_meta({
+                    "task_id": new_id, "external_task_id": external_id, "title": task.title,
+                    "wxid": task.wxid, "group_name": task.group_name, "message": task.message,
+                    "scheduled_at": task.scheduled_at, "status": external_status, "source": "api",
+                    "external_created_at": task.external_created_at,
+                    "external_updated_at": task.external_updated_at,
+                    "raw_json": raw_json, "redact_note": redact_note, "synced_at": task.synced_at})
+                self.repo.add_sync_status_log(new_id, external_status, None, local_status,
+                                              reason=status_note or "同步导入", source="api",
+                                              external_task_id=external_id)
+            except Exception as e:
+                logger.error("外部任务快照/状态日志写入失败（任务 %s 已入库，不影响同步）：%s", new_id, e)
+        logger.info("同步入库：fetched=%s inserted=%s skipped=%s（重复=%s 格式=%s wxid不匹配=%s wxid为空=%s）failed=%s",
+                    fetched, inserted, skipped, skipped_duplicate, skipped_format,
+                    skipped_wxid_mismatch, skipped_wxid_empty, failed)
         stats = {"inserted": inserted, "skipped": skipped,
                  "skipped_wxid_mismatch": skipped_wxid_mismatch, "skipped_wxid_empty": skipped_wxid_empty}
         if not detailed:
             return stats
-        return {**stats, "failed": failed, "errors": errors,
+        return {**stats, "fetched": fetched, "failed": failed,
+                "skipped_duplicate": skipped_duplicate, "skipped_format": skipped_format,
+                "skipped_node_change": skipped_node_change, "status_changes": status_changes,
+                "errors": errors,
                 "simulated": bool(self.adapter is None or self.adapter.simulated)}
 
     def sync_now(self) -> dict:
-        """执行一次同步。未配置适配器时保持占位语义（不伪造真实连通）。"""
+        """执行一次同步。未配置适配器时保持占位语义（不伪造真实连通）。
+
+        0.1.6：服务层互斥——同一时间已有同步在跑时立即返回 busy 摘要，
+        不排队不重复启动；结束后记录最近同步时间/结果/错误（不含 Key）。"""
         if self.adapter is None:
             raise NotImplementedError("真实 API 尚未配置：请提供平台 API 地址、鉴权方式、字段说明和示例响应；"
                                       "开发测试可注入 MockTaskAdapter 进行模拟同步")
+        if not self._sync_lock.acquire(blocking=False):
+            logger.info("同步互斥：已有同步任务进行中，本次跳过（不重复启动）")
+            return {"inserted": 0, "skipped": 0, "skipped_wxid_mismatch": 0, "skipped_wxid_empty": 0,
+                    "fetched": 0, "failed": 0, "skipped_duplicate": 0, "skipped_format": 0,
+                    "skipped_node_change": 0, "errors": [], "busy": True,
+                    "simulated": self.adapter.simulated}
+        try:
+            result = self._sync_now_locked()
+        finally:
+            self._sync_lock.release()
+        try:
+            error_text = None
+            if result.get("failed"):
+                error_text = "；".join(str(e.get("reason", "")) for e in result.get("errors", [])[:3])
+            self.api_config.record_sync_result(result, error=error_text)
+        except Exception as e:
+            logger.error("记录最近同步结果失败（不影响同步本身）：%s", e)
+        return result
+
+    def _sync_now_locked(self) -> dict:
         try:
             records = self.adapter.fetch_tasks()
         except SyncError as e:
             logger.warning("同步失败：kind=%s reason=%s", e.kind.value, e)
             return {"inserted": 0, "skipped": 0, "skipped_wxid_mismatch": 0, "skipped_wxid_empty": 0,
-                    "failed": 1, "errors": [{"kind": e.kind.value, "reason": str(e)}],
+                    "fetched": 0, "failed": 1, "skipped_duplicate": 0, "skipped_format": 0,
+                    "skipped_node_change": 0,
+                    "errors": [{"kind": e.kind.value, "reason": str(e)}],
                     "simulated": self.adapter.simulated}
         if not isinstance(records, list):
             logger.warning("同步失败：适配器返回数据不是列表")
             return {"inserted": 0, "skipped": 0, "skipped_wxid_mismatch": 0, "skipped_wxid_empty": 0,
-                    "failed": 1, "errors": [{"kind": SyncErrorKind.FORMAT.value, "reason": "适配器返回数据不是列表"}],
+                    "fetched": 0, "failed": 1, "skipped_duplicate": 0, "skipped_format": 0,
+                    "skipped_node_change": 0,
+                    "errors": [{"kind": SyncErrorKind.FORMAT.value, "reason": "适配器返回数据不是列表"}],
                     "simulated": self.adapter.simulated}
         return self.import_tasks(records, detailed=True)

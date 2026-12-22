@@ -32,8 +32,10 @@ class TaskService:
     def delete(self, task_id: int):
         if not self.repo.delete(task_id):
             raise ValueError("任务正在执行中（发送中）禁止删除，或任务已被删除")
-    def search(self, status=None, group_keyword="", wxid_keyword=""):
-        """状态筛选 + 群名称/wxid 模糊搜索（0.1.2 界面用，只读）。"""
+    def search(self, status=None, group_keyword="", wxid_keyword="", external_keyword=""):
+        """状态筛选 + 群名称/wxid 模糊搜索（0.1.2 界面用，只读）。
+        0.1.6：external_keyword 按外部任务 ID/标题模糊查询（TP-016 §9）。"""
         return self.repo.search_tasks(status=status or None,
                                       group_keyword=(group_keyword or "").strip(),
-                                      wxid_keyword=(wxid_keyword or "").strip())
+                                      wxid_keyword=(wxid_keyword or "").strip(),
+                                      external_keyword=(external_keyword or "").strip())
