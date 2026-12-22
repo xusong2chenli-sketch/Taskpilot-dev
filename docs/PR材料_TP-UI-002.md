@@ -17,9 +17,16 @@
 | `5482b6883e2004b3108543f04b2876c635c96913` | feat(service) | 版本 0.1.7；同步统计九键持久化（兼容旧四键）；群映射 CRUD+操作记录（上限200）；发送记录外部编号双来源查询 | 4 文件 +128/−18 |
 | `6cad774e1c319f9e31108c2fb5f8c0cdb8b25a39` | feat(ui) | 工作台六卡片；任务详情创建时间+双字段搜索；同步页七项统计+防重复（含 busy 分支缺口修复）；群配置 CRUD 界面+操作记录表；记录详情入口+模拟标注；核验防重复；节点变更记录表；统一异常提示 | 9 文件 +462/−93 |
 | `1e6570119c65034751ff23d8ce6004e85514937c` | test(ui) | 新增 tests/test_ui_integration_tp002.py 34 项；ui_framework 标题断言 0.1.7 适配（唯一书面豁免） | 2 文件 +630/−1 |
-| docs(ui) 本提交 | docs(ui) | 测试报告/日志全文/文件清单/功能说明/已知问题与对照表/PR材料/11 张截图；README/CHANGELOG/PROJECT_STATE 0.1.7 收口 | 见提交统计 |
+| `64ff912bbdf74ad5accd102293e8add4fa97834c` | docs(ui) | 测试报告/日志全文/文件清单/功能说明/已知问题与对照表/PR材料/11 张截图；README/CHANGELOG/PROJECT_STATE 0.1.7 收口 | 22 文件 +1158/−6 |
+| 本提交（docs(test)） | docs(test) | 补记交付包校验值与解压独立复验结果 | 2 文件 |
 
-（交付包校验值与解压复验结果在推送后以追加 docs 提交补记，最终 HEAD 以分支最新提交为准。）
+## 交付包与解压独立复验（真实执行）
+
+- ZIP：`TaskPilot_开发测试版_0.1.7.zip`，**127 文件 / 2,904,952 字节 / MD5 `599191743f4cf5c975af531c3b9a33da`**（含三份原始 .log 原件；.gitignore 排除 *.log 故原件不入 Git、随包交付）。
+- 解压独立复验（全新临时目录，与开发仓库隔离）：
+  - 全量 `QT_QPA_PLATFORM=offscreen python -X utf8 -m unittest discover -s tests -v` → **Ran 337 tests in 83.804s — OK**。
+  - windows 真实平台冒烟 → **SMOKE_OK pages=11**，最大化/还原/缩放/安全关闭 OK，11 张截图正常生成。
+- 最终 HEAD 以本补记提交为准（推送后见分支最新提交）。
 
 ## 审核要点
 

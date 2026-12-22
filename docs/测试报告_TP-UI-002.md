@@ -71,3 +71,8 @@
 - 截图：docs/ui_screenshots_0.1.7/（01_工作台 … 11_最大化_工作台，共 11 张 PNG）
 
 注：`.gitignore` 排除 `*.log`，上述 .log 原件不入 Git、随 ZIP 交付；入 Git 的逐字全文副本为 docs/测试日志_TP-UI-002.md（337 项）、docs/新增测试日志_TP-UI-002.md（34 项）、docs/冒烟日志_TP-UI-002.md（代码块封装，内容与原件一致）。
+
+## 八、交付包解压独立复验（真实执行）
+
+- ZIP：TaskPilot_开发测试版_0.1.7.zip（127 文件 / 2,904,952 字节 / MD5 `599191743f4cf5c975af531c3b9a33da`）。
+- 全新临时目录解压后独立运行：全量 offscreen **Ran 337 tests in 83.804s — OK**；windows 冒烟 **SMOKE_OK pages=11**（最大化/还原/缩放/安全关闭 OK，11 张截图生成）。交付包可独立解压运行，验收成立。
