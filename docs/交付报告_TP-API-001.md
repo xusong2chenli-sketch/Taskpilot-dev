@@ -23,7 +23,13 @@
 
 - 功能分支：**feature/TP-API-001-mock-platform-api**（基线 b250bcf28ac5cc3345300d0b0a16fd178fece5be，TP-UI-002 收口 HEAD）
 - main/develop = 6a2b38f26af179822875f8852060b91d252512b2 未动；v0.1.4 标签完好；不强制推送
-- 本轮新增提交（按模块）：feat(mock-platform) / feat(sync) / feat(ui) / test(api) / docs(api)——**完整 Commit ID 与最终 HEAD 见 TASKPILOT_PROJECT_STATE.md「TP-API-001 轮」节（提交后回填）**
+- 本轮新增提交（按模块，已推送远程）：
+  - `c201196f26441d3899e964ebc31645cb38d1250d` feat(mock-platform): 独立模拟平台HTTP服务（鉴权/分页/增量/CRUD/故障注入/fixtures）
+  - `e64af3807ba2f0345f95996c2736f7b0d8baab38` feat(sync): HTTP适配器+增量游标+变更检测+内容更新白名单+模拟连接测试
+  - `fd0e86675e1d07d3003f9763263c96d18807b89a` feat(ui): API模式切换+模拟横幅+HTTP适配器装配+版本0.1.8
+  - `04e5b035437db43bc61d2a3564a1a0354a9fe015` test(api): 真实HTTP专项57项+标题断言书面豁免
+  - `07dca09bd5d3fb25f5ffce8553303bcfa61e210e` docs(api): TP-API-001 交付文档+截图+README/CHANGELOG/STATE 升0.1.8
+  - 其后为提交信息回填与解压复验补记提交；**最终 HEAD 以远程分支 feature/TP-API-001-mock-platform-api 最新提交为准**（GitHub：xusong2chenli-sketch/Taskpilot-dev）
 - 完成后仅推送功能分支，不合并 PR，等待审核
 
 ## 三、核心验收原则达成证据
