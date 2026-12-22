@@ -65,7 +65,8 @@
 - 63c0bf7a23f31e065d2ea93109934d8f78b24a65 feat(review): 人工核验服务
 - 9049c4a3f44d0755b05314f7038343a92630fbf3 feat(ui): 核验界面
 - 430c6750d5a48852234d775284d91aaff954a761 test(reliability): 专项测试37项
-- 文档与版本收口提交见 docs/文件修改清单_0.1.5.md
+- 328078de7ad989fb7e0ca606d0099ea9b601f323 build(docs): 版本收口 0.1.5 与交付文档
+- 07147cd33eaac8de1b870cd2bdfd73c58f9edbaa docs(pr): TP-015 合并请求材料（docs/PR材料_TP-015.md）
 
 ## 下一步
 1. **ChatGPT 第五次代码审核与测试（本轮交付前提，未审核不认定通过；审核通过才合并 main+Tag）**。

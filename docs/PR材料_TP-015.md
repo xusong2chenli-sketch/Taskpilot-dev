@@ -1,6 +1,6 @@
 # PR 材料：TP-015 发送安全与可靠性加固（0.1.5）
 
-- 源分支：`feature/TP-015-send-safety`（HEAD = 328078de7ad989fb7e0ca606d0099ea9b601f323）
+- 源分支：`feature/TP-015-send-safety`（HEAD = 07147cd33eaac8de1b870cd2bdfd73c58f9edbaa，含本材料文档提交）
 - 目标分支：`develop`（= 6a2b38f26af179822875f8852060b91d252512b2，tag v0.1.4）
 - 创建入口：https://github.com/xusong2chenli-sketch/Taskpilot-dev/compare/develop...feature/TP-015-send-safety
 - 任务编号：TP-015；版本：0.1.5 开发测试版；基准 Commit：416a998b98e615aae3d445cf7daaac724c08a5e4
@@ -28,6 +28,7 @@ TP-015 feat: 0.1.5 发送安全与可靠性加固（发送授权租约/needs_rev
 | 9049c4a3f44d0755b05314f7038343a92630fbf3 | feat(ui): 待核验任务管理界面（8列信息+二次确认+原因必填+执行记录查看） |
 | 430c6750d5a48852234d775284d91aaff954a761 | test(reliability): 0.1.5发送安全专项测试37项 |
 | 328078de7ad989fb7e0ca606d0099ea9b601f323 | build(docs): 版本收口 0.1.5 与交付文档 |
+| 07147cd33eaac8de1b870cd2bdfd73c58f9edbaa | docs(pr): TP-015 合并请求材料 |
 
 ### 文件清单
 代码+测试 13 文件（+1817/-118，9 修改 4 新增，无删除）；文档收口 10 文件（+829/-128）。逐文件明细见 `docs/文件修改清单_0.1.5.md`。
