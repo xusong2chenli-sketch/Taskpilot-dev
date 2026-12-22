@@ -1,0 +1,287 @@
+test_buttons_follow_status_boundary (tests.test_workbench_ui_tp_ui003.ControlBarTests.test_buttons_follow_status_boundary)
+§6-8 控制权限边界：在途/待核验/终态任务按钮禁用。 ... ok
+test_manual_sync_calls_real_service_and_disables (tests.test_workbench_ui_tp_ui003.ControlBarTests.test_manual_sync_calls_real_service_and_disables)
+§6-7 立即同步调真实服务入口；同步期间按钮禁用防重复。 ... ok
+test_pause_resume_stop_flow (tests.test_workbench_ui_tp_ui003.ControlBarTests.test_pause_resume_stop_flow)
+暂停→继续→停止全流转走真实服务并落库。 ... ok
+test_stop_all_skips_inflight_and_review (tests.test_workbench_ui_tp_ui003.ControlBarTests.test_stop_all_skips_inflight_and_review)
+停止全部：仅停可停任务，在途/待核验/终态绝不打断。 ... ok
+test_ledger_double_click_opens_entry_dialog (tests.test_workbench_ui_tp_ui003.DetailLedgerTests.test_ledger_double_click_opens_entry_dialog)
+§6-5 条目查看：双击账簿行打开完整内容对话框（桩替换防模态阻塞）。 ... ok
+test_needs_review_highlight_no_quick_resend (tests.test_workbench_ui_tp_ui003.DetailLedgerTests.test_needs_review_highlight_no_quick_resend)
+§6-10 待核验突出提示，不按普通失败处理、不提供快捷重发。 ... ok
+test_selection_links_detail_and_progress (tests.test_workbench_ui_tp_ui003.DetailLedgerTests.test_selection_links_detail_and_progress)
+§6-4 切换任务详情：进度/计数来自真实执行记录。 ... ok
+test_task_double_click_opens_task_detail (tests.test_workbench_ui_tp_ui003.DetailLedgerTests.test_task_double_click_opens_task_detail) ... ok
+test_empty_cards_zero_and_hints (tests.test_workbench_ui_tp_ui003.EmptyStateTests.test_empty_cards_zero_and_hints)
+§6-2 空状态：四卡为 0、列表/账簿/日志空提示，不虚构数字。 ... ok
+test_keyword_filter (tests.test_workbench_ui_tp_ui003.FilterTests.test_keyword_filter) ... ok
+test_platform_filter (tests.test_workbench_ui_tp_ui003.FilterTests.test_platform_filter)
+§3.4 平台筛选：hnwb 无前缀 / sxjob 前缀 / 本地手工无外部编号。 ... ok
+test_status_filter (tests.test_workbench_ui_tp_ui003.FilterTests.test_status_filter) ... ok
+test_clear_log_disabled_with_reason (tests.test_workbench_ui_tp_ui003.LogPanelTests.test_clear_log_disabled_with_reason)
+清空日志为追加式审计留存：禁用并说明原因，不做假成功。 ... ok
+test_export_logs_writes_file (tests.test_workbench_ui_tp_ui003.LogPanelTests.test_export_logs_writes_file)
+§6-6 导出：真实写入 UTF-8 文本，不含密钥。 ... ok
+test_level_filter (tests.test_workbench_ui_tp_ui003.LogPanelTests.test_level_filter)
+§6-6 日志级别筛选：错误级只显示失败事件。 ... ok
+test_long_text_no_crash (tests.test_workbench_ui_tp_ui003.RobustnessTests.test_long_text_no_crash)
+§7 异常长文本：列表/账簿摘要截断展示，完整内容可查。 ... ok
+test_narrow_mode_switches_to_tabs (tests.test_workbench_ui_tp_ui003.RobustnessTests.test_narrow_mode_switches_to_tabs)
+§6-11 窄窗：切标签页抽屉，控件不重复创建；恢复宽窗回分栏。 ... ok
+test_refresh_error_no_crash (tests.test_workbench_ui_tp_ui003.RobustnessTests.test_refresh_error_no_crash)
+§7 数据加载异常：统一反馈不崩溃。 ... 任务列表加载失败：db down
+Traceback (most recent call last):
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\dashboard_page.py", line 409, in refresh_tasks
+    rows = wb.list_tasks(keyword=self.search_edit.text(),
+                         status=self.status_combo.currentData(),
+                         platform=self.platform_combo.currentData())
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\services\workbench_service.py", line 64, in list_tasks
+    return self.repo.workbench_tasks(keyword=(keyword or "").strip(),
+           ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                     status=status or None,
+                                     ^^^^^^^^^^^^^^^^^^^^^^
+                                     platform=platform or None, limit=limit)
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1241, in _execute_mock_call
+    raise effect
+RuntimeError: db down
+ok
+test_topbar_platform_chips_real_states (tests.test_workbench_ui_tp_ui003.RobustnessTests.test_topbar_platform_chips_real_states)
+§6-9 顶栏双平台状态如实展示；模拟模式醒目标注。 ... ok
+test_key_masked_and_not_in_logs (tests.test_ui_framework.ApiKeySafetyTests.test_key_masked_and_not_in_logs)
+保存后 Key 掩码展示；明文不出现在普通日志与同步日志表（§5.4/§9）。 ... ok
+test_key_visibility_toggle (tests.test_ui_framework.ApiKeySafetyTests.test_key_visibility_toggle) ... ok
+test_no_fake_connection_success (tests.test_ui_framework.ApiKeySafetyTests.test_no_fake_connection_success)
+不存在虚假连接成功状态（§9）：测试连接永远明示未配置真实接口。 ... ok
+test_sync_page_marks_mock (tests.test_ui_framework.ApiKeySafetyTests.test_sync_page_marks_mock) ... ok
+test_cards_follow_database_stats (tests.test_ui_framework.DashboardRealDataTests.test_cards_follow_database_stats)
+首页卡片来自 SQLite 真实统计，随数据变化（§4/§9，禁止固定假数据）。 ... ok
+test_recent_tasks_and_detail_signal (tests.test_ui_framework.DashboardRealDataTests.test_recent_tasks_and_detail_signal) ... ok
+test_run_status_shows_real_node_and_mock_sync (tests.test_ui_framework.DashboardRealDataTests.test_run_status_shows_real_node_and_mock_sync) ... ok
+test_unmapped_not_equated (tests.test_ui_framework.GroupConfigTests.test_unmapped_not_equated) ... ok
+test_updated_at_recorded_and_shown (tests.test_ui_framework.GroupConfigTests.test_updated_at_recorded_and_shown) ... ok
+test_history_search_and_result_filter (tests.test_ui_framework.HistoryAndScheduleTests.test_history_search_and_result_filter) ... ok
+test_schedule_page_readonly_plan (tests.test_ui_framework.HistoryAndScheduleTests.test_schedule_page_readonly_plan) ... ok
+test_all_ten_pages_switchable (tests.test_ui_framework.NavigationTests.test_all_ten_pages_switchable) ... ok
+test_default_page_is_dashboard (tests.test_ui_framework.NavigationTests.test_default_page_is_dashboard) ... ok
+test_sidebar_click_switches_page (tests.test_ui_framework.NavigationTests.test_sidebar_click_switches_page) ... ok
+test_sidebar_structure_matches_spec (tests.test_ui_framework.NavigationTests.test_sidebar_structure_matches_spec)
+导航固定结构：工作台｜任务中心3页｜数据中心3页｜系统管理3页（§3）。 ... ok
+test_status_labels_namespace_compatible (tests.test_ui_framework.NavigationTests.test_status_labels_namespace_compatible)
+STATUS_LABELS 唯一定义处迁移后，main_window 命名空间保持同一对象。 ... ok
+test_confirm_not_sent_surfaces_safety_rejection (tests.test_ui_framework.ReviewSafetyUiTests.test_confirm_not_sent_surfaces_safety_rejection)
+执行者存活守卫拒绝时，界面明确提示且不改变任务状态（不绕过发送保护）。 ... ok
+test_review_page_lists_pending (tests.test_ui_framework.ReviewSafetyUiTests.test_review_page_lists_pending) ... ok
+test_empty_state_toggle (tests.test_ui_framework.TaskPageFilterTests.test_empty_state_toggle) ... ok
+test_time_range_filter (tests.test_ui_framework.TaskPageFilterTests.test_time_range_filter) ... ok
+test_page_switch_no_new_threads_or_connections (tests.test_ui_framework.ThreadAndConnectionTests.test_page_switch_no_new_threads_or_connections)
+页面切换不重复启动后台线程、不重复创建数据库连接（§7/§9）。 ... ok
+test_pages_share_same_repo (tests.test_ui_framework.ThreadAndConnectionTests.test_pages_share_same_repo) ... ok
+test_close_action_ask_cancel_keeps_window (tests.test_ui_framework.WindowBehaviorTests.test_close_action_ask_cancel_keeps_window) ... ok
+test_close_action_tray_hides_and_keeps_threads (tests.test_ui_framework.WindowBehaviorTests.test_close_action_tray_hides_and_keeps_threads) ... ok
+test_default_close_action_is_exit (tests.test_ui_framework.WindowBehaviorTests.test_default_close_action_is_exit) ... ok
+test_default_size_and_title (tests.test_ui_framework.WindowBehaviorTests.test_default_size_and_title) ... ok
+test_license_page_marks_dev_state (tests.test_ui_framework.WindowBehaviorTests.test_license_page_marks_dev_state) ... ok
+test_maximize_and_restore (tests.test_ui_framework.WindowBehaviorTests.test_maximize_and_restore) ... ok
+test_minimize_button_fallback_when_tray_unavailable (tests.test_ui_framework.WindowBehaviorTests.test_minimize_button_fallback_when_tray_unavailable) ... ok
+test_ui_settings_persist_and_reload (tests.test_ui_framework.WindowBehaviorTests.test_ui_settings_persist_and_reload) ... ok
+test_clear_config (tests.test_ui_integration_tp002.ApiConfigPersist.test_clear_config) ... ok
+test_key_not_in_log_file (tests.test_ui_integration_tp002.ApiConfigPersist.test_key_not_in_log_file) ... ok
+test_save_persist_reopen_and_mask (tests.test_ui_integration_tp002.ApiConfigPersist.test_save_persist_reopen_and_mask) ... ok
+test_all_cards_match_sqlite_stats (tests.test_ui_integration_tp002.DashboardStatsConsistency.test_all_cards_match_sqlite_stats) ... ok
+test_cards_refresh_after_status_change (tests.test_ui_integration_tp002.DashboardStatsConsistency.test_cards_refresh_after_status_change) ... ok
+test_empty_state_shows_zero_and_empty_hint (tests.test_ui_integration_tp002.DashboardStatsConsistency.test_empty_state_shows_zero_and_empty_hint) ... ok
+test_dashboard_refresh_error_no_crash (tests.test_ui_integration_tp002.ErrorHandling.test_dashboard_refresh_error_no_crash) ... 工作台数据加载失败：db down
+Traceback (most recent call last):
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\dashboard_page.py", line 387, in refresh
+    self._refresh_impl()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\dashboard_page.py", line 393, in _refresh_impl
+    stats = wb.get_stats()
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\services\workbench_service.py", line 58, in get_stats
+    return self.repo.workbench_stats(today)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1241, in _execute_mock_call
+    raise effect
+RuntimeError: db down
+ok
+test_group_refresh_error_no_crash (tests.test_ui_integration_tp002.ErrorHandling.test_group_refresh_error_no_crash) ... 群配置加载失败：db down
+Traceback (most recent call last):
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\group_page.py", line 211, in refresh
+    config = self.win.task_group.get_config()
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1241, in _execute_mock_call
+    raise effect
+RuntimeError: db down
+ok
+test_history_refresh_error_no_crash (tests.test_ui_integration_tp002.ErrorHandling.test_history_refresh_error_no_crash) ... 发送记录加载失败：db down
+Traceback (most recent call last):
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\history_page.py", line 67, in refresh
+    self._refresh_impl()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\history_page.py", line 72, in _refresh_impl
+    logs = self.win.repo.search_send_logs(keyword=self.search.text().strip(),
+                                          success=self.result_filter.currentData())
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1241, in _execute_mock_call
+    raise effect
+RuntimeError: db down
+ok
+test_main_refresh_error_no_crash (tests.test_ui_integration_tp002.ErrorHandling.test_main_refresh_error_no_crash) ... 任务列表加载失败：db down
+Traceback (most recent call last):
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\main_window.py", line 987, in refresh
+    self._refresh_impl()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\main_window.py", line 991, in _refresh_impl
+    rows=self.service.search(status=self.status_filter.currentData(),
+                             group_keyword=self.group_search.text(),
+                             wxid_keyword=self.wxid_search.text(),
+                             external_keyword=self.external_search.text())
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1241, in _execute_mock_call
+    raise effect
+RuntimeError: db down
+ok
+test_node_refresh_error_no_crash (tests.test_ui_integration_tp002.ErrorHandling.test_node_refresh_error_no_crash) ... 节点信息加载失败：db down
+Traceback (most recent call last):
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\node_page.py", line 66, in refresh
+    self._refresh_impl()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\node_page.py", line 71, in _refresh_impl
+    node = self.win.node_service.get_node()
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1241, in _execute_mock_call
+    raise effect
+RuntimeError: db down
+ok
+test_review_refresh_error_no_crash (tests.test_ui_integration_tp002.ErrorHandling.test_review_refresh_error_no_crash) ... 待核验列表加载失败：db down
+Traceback (most recent call last):
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\review_page.py", line 77, in refresh
+    self._refresh_impl()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\review_page.py", line 88, in _refresh_impl
+    rows = self.review.list_pending()
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1241, in _execute_mock_call
+    raise effect
+RuntimeError: db down
+ok
+test_sync_refresh_error_no_crash (tests.test_ui_integration_tp002.ErrorHandling.test_sync_refresh_error_no_crash) ... 同步配置加载失败：db down
+Traceback (most recent call last):
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\sync_page.py", line 173, in refresh
+    config = self._cfg().get_config()
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1176, in __call__
+    return self._mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1180, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\NINGMEI\AppData\Local\Qianwen\User Data\qwen-agent\resources\runtimes\python\3.14.6\Lib\unittest\mock.py", line 1241, in _execute_mock_call
+    raise effect
+RuntimeError: db down
+ok
+test_add_update_delete_mapping_and_operation_log (tests.test_ui_integration_tp002.GroupCrud.test_add_update_delete_mapping_and_operation_log) ... ok
+test_duplicate_add_rejected (tests.test_ui_integration_tp002.GroupCrud.test_duplicate_add_rejected) ... 新增映射失败：外部群名已存在映射：外部群B（请使用修改而非新增）
+Traceback (most recent call last):
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\ui\pages\group_page.py", line 420, in add_mapping
+    self.win.task_group.add_mapping(self.mapping_external.text(), self.mapping_actual.text())
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\TaskPilot\worktrees\UI003\taskpilot\services\task_group_service.py", line 118, in add_mapping
+    raise ValueError(f"外部群名已存在映射：{external}（请使用修改而非新增）")
+ValueError: 外部群名已存在映射：外部群B（请使用修改而非新增）
+ok
+test_enable_disable_and_resolve_safety (tests.test_ui_integration_tp002.GroupCrud.test_enable_disable_and_resolve_safety) ... ok
+test_operation_log_persist_reopen (tests.test_ui_integration_tp002.GroupCrud.test_operation_log_persist_reopen) ... ok
+test_v5_to_v6_history_visible_in_ui (tests.test_ui_integration_tp002.LegacyUpgradeUi.test_v5_to_v6_history_visible_in_ui) ... ok
+test_duplicate_sync_skipped_restores_button (tests.test_ui_integration_tp002.MockSyncGuiResponsive.test_duplicate_sync_skipped_restores_button) ... ok
+test_manual_sync_gui_alive_and_task_visible (tests.test_ui_integration_tp002.MockSyncGuiResponsive.test_manual_sync_gui_alive_and_task_visible) ... ok
+test_sync_network_error_no_crash (tests.test_ui_integration_tp002.MockSyncGuiResponsive.test_sync_network_error_no_crash) ... 同步失败：kind=network reason=模拟网络异常（测试用，非真实请求）
+ok
+test_change_node_sweeps_mismatch_and_validates (tests.test_ui_integration_tp002.NodeRuleIntact.test_change_node_sweeps_mismatch_and_validates) ... ok
+test_unconfigured_node_rejects_all (tests.test_ui_integration_tp002.NodeRuleIntact.test_unconfigured_node_rejects_all) ... ok
+test_validate_rejects_empty_null_space_mismatch (tests.test_ui_integration_tp002.NodeRuleIntact.test_validate_rejects_empty_null_space_mismatch) ... ok
+test_confirm_not_sent_no_lease_requeues (tests.test_ui_integration_tp002.ReviewRealService.test_confirm_not_sent_no_lease_requeues) ... ok
+test_confirm_sent_no_lease_terminal (tests.test_ui_integration_tp002.ReviewRealService.test_confirm_sent_no_lease_terminal) ... ok
+test_live_lease_rejects_then_recovers_after_release (tests.test_ui_integration_tp002.ReviewRealService.test_live_lease_rejects_then_recovers_after_release) ... ok
+test_reason_required_by_service (tests.test_ui_integration_tp002.ReviewRealService.test_reason_required_by_service) ... ok
+test_search_by_task_id_external_group_and_filter (tests.test_ui_integration_tp002.SendLogQuery.test_search_by_task_id_external_group_and_filter) ... ok
+test_simulated_label_and_task_detail_entry (tests.test_ui_integration_tp002.SendLogQuery.test_simulated_label_and_task_detail_entry) ... ok
+test_detail_dialog_includes_created_at (tests.test_ui_integration_tp002.TaskListSearchFilterDetail.test_detail_dialog_includes_created_at) ... ok
+test_paused_stopped_needs_review_display (tests.test_ui_integration_tp002.TaskListSearchFilterDetail.test_paused_stopped_needs_review_display) ... ok
+test_search_by_external_id_and_title (tests.test_ui_integration_tp002.TaskListSearchFilterDetail.test_search_by_external_id_and_title) ... ok
+test_status_filter (tests.test_ui_integration_tp002.TaskListSearchFilterDetail.test_status_filter) ... ok
+test_auto_sync_toggle_persisted (tests.test_workbench_tp_ui003.ControlBoundaryTests.test_auto_sync_toggle_persisted) ... ok
+test_needs_review_not_interrupted (tests.test_workbench_tp_ui003.ControlBoundaryTests.test_needs_review_not_interrupted) ... ok
+test_pause_only_from_pending (tests.test_workbench_tp_ui003.ControlBoundaryTests.test_pause_only_from_pending) ... ok
+test_resume_paused_to_pending (tests.test_workbench_tp_ui003.ControlBoundaryTests.test_resume_paused_to_pending) ... ok
+test_sending_cannot_be_paused_or_stopped (tests.test_workbench_tp_ui003.ControlBoundaryTests.test_sending_cannot_be_paused_or_stopped) ... ok
+test_terminal_states_not_resurrected (tests.test_workbench_tp_ui003.ControlBoundaryTests.test_terminal_states_not_resurrected) ... ok
+test_empty_message_summary_placeholder (tests.test_workbench_tp_ui003.DetailLedgerTests.test_empty_message_summary_placeholder) ... ok
+test_execution_summary_and_ledger (tests.test_workbench_tp_ui003.DetailLedgerTests.test_execution_summary_and_ledger) ... ok
+test_long_message_summary_truncated (tests.test_workbench_tp_ui003.DetailLedgerTests.test_long_message_summary_truncated) ... ok
+test_missing_task (tests.test_workbench_tp_ui003.DetailLedgerTests.test_missing_task) ... ok
+test_no_executions_zero_progress (tests.test_workbench_tp_ui003.DetailLedgerTests.test_no_executions_zero_progress) ... ok
+test_aggregate_all_sources (tests.test_workbench_tp_ui003.EventTests.test_aggregate_all_sources) ... ok
+test_empty_events (tests.test_workbench_tp_ui003.EventTests.test_empty_events) ... ok
+test_export (tests.test_workbench_tp_ui003.EventTests.test_export) ... ok
+test_level_filter (tests.test_workbench_tp_ui003.EventTests.test_level_filter) ... ok
+test_simulated_text_not_real_success (tests.test_workbench_tp_ui003.EventTests.test_simulated_text_not_real_success) ... ok
+test_source_filter (tests.test_workbench_tp_ui003.EventTests.test_source_filter) ... ok
+test_prefix_rules (tests.test_workbench_tp_ui003.PlatformClassifyTests.test_prefix_rules) ... ok
+test_default_unconfigured_independent (tests.test_workbench_tp_ui003.PlatformStateTests.test_default_unconfigured_independent) ... ok
+test_no_api_key_leak (tests.test_workbench_tp_ui003.PlatformStateTests.test_no_api_key_leak) ... ok
+test_one_platform_error_not_affect_other (tests.test_workbench_tp_ui003.PlatformStateTests.test_one_platform_error_not_affect_other) ... ok
+test_sync_error_label (tests.test_workbench_tp_ui003.PlatformStateTests.test_sync_error_label) ... ok
+test_verified_state_label (tests.test_workbench_tp_ui003.PlatformStateTests.test_verified_state_label) ... ok
+test_empty_all_zero (tests.test_workbench_tp_ui003.StatsTests.test_empty_all_zero) ... ok
+test_today_scope_and_status_buckets (tests.test_workbench_tp_ui003.StatsTests.test_today_scope_and_status_buckets) ... ok
+test_node_configured_reflected (tests.test_workbench_tp_ui003.SystemStateTests.test_node_configured_reflected) ... ok
+test_truthful_defaults (tests.test_workbench_tp_ui003.SystemStateTests.test_truthful_defaults) ... ok
+test_keyword_and_status_filter (tests.test_workbench_tp_ui003.TaskListTests.test_keyword_and_status_filter) ... ok
+test_keyword_like_escape (tests.test_workbench_tp_ui003.TaskListTests.test_keyword_like_escape) ... ok
+test_platform_field_attached (tests.test_workbench_tp_ui003.TaskListTests.test_platform_field_attached) ... ok
+test_platform_filter (tests.test_workbench_tp_ui003.TaskListTests.test_platform_filter) ... ok
+test_unknown_prefix_not_misclassified (tests.test_workbench_tp_ui003.TaskListTests.test_unknown_prefix_not_misclassified) ... ok
+
+----------------------------------------------------------------------
+Ran 115 tests in 18.557s
+
+OK
