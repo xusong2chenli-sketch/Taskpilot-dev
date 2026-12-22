@@ -1,4 +1,4 @@
-"""外部平台 API 配置服务（0.1.6 TP-016 §3，P0）。
+"""外部平台 API 配置服务（0.1.6 TP-016 §3；TP-API-001-R1 真实只读模式）。
 
 配置存 app_settings 单键 JSON（api_config），一次 UPSERT 原子写入，
 沿用 node_config 模式，程序重启后保留。
@@ -6,10 +6,15 @@
 安全约定（必须遵守）：
 - API Key 只以密码形式在界面显示；日志、异常、同步结果摘要、测试报告
   一律使用掩码（mask_api_key），绝不输出原文，绝不提交 Git。
-- **存储安全未完成**：当前为本地明文 JSON 存储。Windows 凭据安全存储
-  （DPAPI / Credential Manager）仅预留方案，本轮未实现，不得声称已加密保护。
-- 无真实 API 文档：test_connection() 永远明确提示"尚未配置真实接口"，
-  绝不伪造连接成功；connection_state 只允许 unconfigured / mock_only。
+- TP-API-001-R1：Key 落盘优先 Windows DPAPI 加密（security_store，当前
+  用户范围），key_encrypted 如实记录是否加密；DPAPI 不可用/失败时回退
+  明文并**必须向用户明示风险**，不得把 UI 掩码说成加密。旧明文配置兼容
+  读取，下次保存时自动升级为加密。
+- test_connection() 为旧版语义（兼容既有调用/测试），永远明确提示
+  "尚未配置真实接口"，不伪造成功；真实只读探测走 test_real_connection()
+  （仅 GET /wxb-task/list?limit=1，绝不写入）。
+- connection_state：unconfigured / mock_only / real_configured（已配置
+  未探测）/ connected_verified（仅真实只读探测成功后设置）。
 """
 import json
 import logging
@@ -17,18 +22,23 @@ from urllib.parse import urlparse
 
 from ..migrations import API_CONFIG_KEY, API_CONFIG_DEFAULT
 from ..repository import TaskRepository
+from .security_store import protect_secret, unprotect_secret
 
 logger = logging.getLogger(__name__)
 
-# 连接状态约定：无真实接口资料，不存在 connected 态
+# 连接状态约定：connected_verified 只能由真实只读探测成功设置
 STATE_UNCONFIGURED = "unconfigured"
 STATE_MOCK_ONLY = "mock_only"
+STATE_REAL_CONFIGURED = "real_configured"
+STATE_CONNECTED_VERIFIED = "connected_verified"
 
-# TP-API-001：API 模式（模拟平台 / 真实平台）。真实模式未完成适配前禁止启用。
+# TP-API-001 / R1：API 模式（模拟平台 / 真实平台只读）。
 MODE_MOCK = "mock"
 MODE_REAL = "real"
 # 配置默认扩展键（并入 api_config JSON，零迁移；旧库缺键按默认兜底）
 API_MODE_DEFAULT = MODE_MOCK
+# TP-API-001-R1：真实平台 OpenAPI 根地址（任务书给定）
+REAL_DEFAULT_BASE_URL = "https://www.hnwb.net/openapi"
 
 def mask_api_key(key) -> str:
     """API Key 掩码：任何日志/展示/报告只允许出现本函数结果。"""
@@ -53,7 +63,11 @@ class ApiConfigService:
 
     def get_config(self) -> dict:
         """读取配置（缺键/坏 JSON 回退默认，不抛异常）。返回含 api_key 原文，
-        仅供界面密码框回填；任何展示/日志路径必须先经 mask_api_key。"""
+        仅供界面密码框回填与适配器构造；任何展示/日志路径必须先经 mask_api_key。
+
+        TP-API-001-R1：存储中的 api_key 若为 DPAPI 密文（key_encrypted=True）
+        在此解密回填；解密失败（换用户/换机/损坏）返回空 Key 并置
+        key_decrypt_failed=True，由界面提示重新填写，绝不返回密文冒充 Key。"""
         raw = self.repo.get_setting(API_CONFIG_KEY)
         data = dict(API_CONFIG_DEFAULT)
         if raw:
@@ -66,24 +80,63 @@ class ApiConfigService:
         # TP-API-001：旧库/旧配置缺新键时兜底（零迁移，不改既有键值）
         data.setdefault("api_mode", API_MODE_DEFAULT)
         data.setdefault("incremental_cursor", None)
+        # TP-API-001-R1：密钥加密标志与解密回填（旧明文配置 encrypted=False 原样兼容）
+        data.setdefault("key_encrypted", False)
+        data.setdefault("key_decrypt_failed", False)
+        stored_key = str(data.get("api_key") or "")
+        if stored_key:
+            plain, ok = unprotect_secret(stored_key, bool(data.get("key_encrypted")))
+            if ok:
+                data["api_key"] = plain
+            else:
+                data["api_key"] = ""
+                data["key_decrypt_failed"] = True
         return data
 
     def _save(self, config: dict) -> None:
-        self.repo.set_setting(API_CONFIG_KEY, json.dumps(config, ensure_ascii=False))
+        """原子写回。TP-API-001-R1：get_config 返回的 api_key 是解密后明文，
+        任何写回路径都必须先经 _storage_view 重新加密，绝不把明文落盘。"""
+        self.repo.set_setting(API_CONFIG_KEY,
+                              json.dumps(self._storage_view(config), ensure_ascii=False))
+
+    @staticmethod
+    def _storage_view(config: dict) -> dict:
+        """内存配置（api_key 明文）→ 落盘视图（DPAPI 密文 + key_encrypted）。
+        DPAPI 不可用/失败时如实回退明文并置 key_encrypted=False。"""
+        stored = dict(config)
+        stored.pop("key_decrypt_failed", None)  # 运行时状态不落盘
+        key = str(stored.get("api_key") or "")
+        if key:
+            cipher, encrypted = protect_secret(key)
+            stored["api_key"] = cipher
+            stored["key_encrypted"] = encrypted
+        else:
+            stored["api_key"] = ""
+            stored["key_encrypted"] = False
+        return stored
 
     def save_config(self, base_url, api_key) -> dict:
-        """保存 API 地址与 Key（地址校验；Key 可空=未配置真实同步）。
-        日志只记录掩码，绝不记录 Key 原文。"""
+        """保存 API 地址与 Key（地址校验；Key 可空=未配置同步）。
+        TP-API-001-R1：Key 优先 DPAPI 加密落盘；加密失败回退明文并保留
+        key_encrypted=False 供界面明示风险。日志只记录掩码。"""
         url = validate_base_url(base_url)
         key = str(api_key or "").strip()
         config = self.get_config()
         config["base_url"] = url
         config["api_key"] = key
-        config["connection_state"] = STATE_MOCK_ONLY if (url and key) else STATE_UNCONFIGURED
+        if url and key:
+            config["connection_state"] = (STATE_REAL_CONFIGURED
+                                          if config.get("api_mode") == MODE_REAL
+                                          else STATE_MOCK_ONLY)
+        else:
+            config["connection_state"] = STATE_UNCONFIGURED
         self._save(config)
-        logger.info("API 配置已保存：地址=%s Key=%s 连接状态=%s",
-                    url or "（空）", mask_api_key(key) or "（空）", config["connection_state"])
-        return self.get_config()
+        saved = self.get_config()
+        logger.info("API 配置已保存：地址=%s Key=%s 加密=%s 连接状态=%s",
+                    url or "（空）", mask_api_key(key) or "（空）",
+                    "DPAPI" if saved.get("key_encrypted") else "明文（风险已标注）",
+                    config["connection_state"])
+        return saved
 
     def clear_config(self) -> dict:
         """清空地址与 Key（保留自动同步开关与历史同步结果字段）。
@@ -97,20 +150,37 @@ class ApiConfigService:
         logger.info("API 配置已清空（地址、Key 与增量游标移除）")
         return self.get_config()
 
-    # ---- TP-API-001：API 模式与增量游标 ----
+    # ---- TP-API-001 / R1：API 模式与增量游标 ----
     def set_api_mode(self, mode) -> dict:
-        """设置 API 模式。真实模式在获得正式 API 文档并完成适配前禁止启用。"""
+        """设置 API 模式（TP-API-001-R1 放开真实只读模式）。
+
+        - real：必须已保存地址与 Key，否则拒绝（不带着空配置进入真实模式）；
+          切换后连接状态重置为 real_configured（未探测），只有
+          test_real_connection 真实只读探测成功才升级 connected_verified。
+        - mock：回到模拟平台；已有配置保持 mock_only。
+        - 其他值：拒绝。真实模式本阶段只读，真实企微发送仍禁用。"""
         mode = str(mode or "").strip().lower()
-        if mode == MODE_REAL:
-            raise ValueError(
-                "真实平台模式尚未完成适配：未获得外部平台正式 API 文档（openapi.json），"
-                "禁止启用真实模式。请先使用模拟平台模式。")
-        if mode != MODE_MOCK:
-            raise ValueError("API 模式非法：仅支持 mock（模拟平台）")
+        if mode not in (MODE_MOCK, MODE_REAL):
+            raise ValueError("API 模式非法：仅支持 mock（模拟平台）/ real（真实平台只读）")
         config = self.get_config()
-        config["api_mode"] = MODE_MOCK
-        self._save(config)
-        logger.info("API 模式已设置：模拟平台（本地 HTTP 模拟服务，非真实业务平台）")
+        if mode == MODE_REAL:
+            if not config.get("base_url") or not config.get("api_key"):
+                raise ValueError(
+                    "启用真实平台模式前必须先保存 API 地址与 API Key"
+                    "（真实平台本阶段仅只读；Key 不会写入日志）。")
+            config["api_mode"] = MODE_REAL
+            config["connection_state"] = STATE_REAL_CONFIGURED
+            config["incremental_cursor"] = None  # 真实增量规则未验证：换模式清游标
+            self._save(config)
+            logger.info("API 模式已设置：真实平台只读（hnwb.net OpenAPI，仅 GET，真实发送仍禁用）")
+        else:
+            config["api_mode"] = MODE_MOCK
+            if config.get("base_url") and config.get("api_key"):
+                config["connection_state"] = STATE_MOCK_ONLY
+            else:
+                config["connection_state"] = STATE_UNCONFIGURED
+            self._save(config)
+            logger.info("API 模式已设置：模拟平台（本地 HTTP 模拟服务，非真实业务平台）")
         return self.get_config()
 
     def set_incremental_cursor(self, cursor) -> None:
@@ -131,7 +201,8 @@ class ApiConfigService:
 
     def real_sync_ready(self) -> bool:
         """真实 API 同步启用前提：地址与 Key 均已配置。
-        注意：即使就绪，本轮也无真实适配器——真实对接须等正式 API 文档。"""
+        TP-API-001-R1：真实只读适配器已实现；是否已验证连接以
+        connection_state=connected_verified 为准（仅探测成功设置）。"""
         config = self.get_config()
         return bool(config.get("base_url")) and bool(config.get("api_key"))
 
@@ -199,4 +270,33 @@ class ApiConfigService:
                       "message": "模拟平台连接失败：%s（请确认模拟服务已启动、地址与 Key 正确）" % e,
                       "simulated": True}
         logger.info("模拟平台连接测试：ok=%s Key=%s", result.get("ok"), mask_api_key(api_key))
+        return result
+
+    def test_real_connection(self) -> dict:
+        """TP-API-001-R1：真实平台只读连接探测（GET /wxb-task/list?limit=1）。
+
+        - 未配置地址/Key → 明确提示，不发请求；
+        - 探测成功 → connection_state 升级 connected_verified（唯一入口）；
+        - 失败 → 保持 real_configured/unconfigured，绝不伪造成功；
+        - 全程只读；日志只输出掩码。"""
+        config = self.get_config()
+        base_url = str(config.get("base_url") or "").strip()
+        api_key = str(config.get("api_key") or "").strip()
+        if not base_url or not api_key:
+            message = ("真实平台未配置：请先填写 API 地址与 API Key"
+                       "（OpenAPI 根地址 %s）。" % REAL_DEFAULT_BASE_URL)
+            logger.info("真实平台连接测试：%s", message)
+            return {"ok": False, "message": message, "simulated": False}
+        from ..adapters.real_api_adapter import HnwbReadonlyClient
+        try:
+            client = HnwbReadonlyClient(base_url, api_key, timeout=5)
+            result = client.health_check()
+        except Exception as e:
+            logger.error("真实平台连接测试异常：%s", e)
+            result = {"ok": False, "simulated": False,
+                      "message": "真实平台连接测试失败：%s（请确认地址可达、API Key 正确）" % e}
+        if result.get("ok"):
+            config["connection_state"] = STATE_CONNECTED_VERIFIED
+            self._save(config)
+        logger.info("真实平台连接测试：ok=%s Key=%s", result.get("ok"), mask_api_key(api_key))
         return result
