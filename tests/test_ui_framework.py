@@ -352,7 +352,7 @@ class WindowBehaviorTests(UiBase):
         self.assertEqual(self.win.size().width(), 1280)
         self.assertEqual(self.win.size().height(), 800)
         self.assertIn("TaskPilot", self.win.windowTitle())
-        self.assertIn("0.1.6", self.win.windowTitle())
+        self.assertIn("0.1.7", self.win.windowTitle())
 
     def test_maximize_and_restore(self):
         self.win.show()
