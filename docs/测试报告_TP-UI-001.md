@@ -81,6 +81,17 @@
 | 不绕过发送安全保护 | 通过 | send_safety 54 项全过；ReviewSafetyUiTests 存活拒绝 |
 | 无明显卡顿或崩溃 | 通过（自动化+冒烟范围内） | 303 项+冒烟无崩溃；长时间运行未验证（如实标注） |
 
-## 七、结论
+## 七、交付包原地更新与解压独立复验（真实执行）
+
+- 交付包：D:\TaskPilot\TaskPilot_开发测试版_0.1.6.zip（**原地更新同名包**，含 TP-016 + TP-UI-001 全部已提交文件）。
+- 打包口径：git ls-files 已提交文件全量（含新增 ui 组件/页面/测试/文档/11 张截图），顶层同名目录 TaskPilot_开发测试版_0.1.6/。
+- **PACK OK：files=104，size=1592207 字节，MD5=8e2bf030de01873e2968d8e3b5f09043**。
+- 解压到全新临时目录独立复验：
+  - `python -m compileall -q taskpilot tests main.py` → COMPILE_OK。
+  - `python -X utf8 -m unittest discover -s tests -v`（offscreen）→ **Ran 303 tests in 67.973s OK**（完整日志留存 /tmp/tp_zip_verify_ui.log）。
+  - windows 真实平台冒烟（按 main 入口同样装配：Database→TaskRepository→SettingsService.ensure_app_defaults→MainWindow）→ **ZIP_SMOKE_OK：十页切换正常、安全关闭后窗口隐藏**。
+- 复验过程如实记录：冒烟脚本首两次因类名/构造参数笔误失败（Repository→TaskRepository、补 Database 参数），按 app.py 实际装配修正后通过；非交付包缺陷。
+
+## 八、结论
 
 TP-UI-001 界面框架轮达到任务书 §9 全部可在当前环境验证的验收项；版本保持 0.1.6，与 TP-016 同分支同 ZIP 增量交付。**待审核，不认定为正式通过版本，不得提前合并。**
