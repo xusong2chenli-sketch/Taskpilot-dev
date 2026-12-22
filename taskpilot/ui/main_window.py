@@ -1,9 +1,9 @@
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
     QTableWidget,QTableWidgetItem,QMessageBox,QDialog,QFormLayout,QLineEdit,QTextEdit,QDateTimeEdit,
-    QComboBox,QSpinBox,QInputDialog)
+    QComboBox,QSpinBox,QInputDialog,QCheckBox)
 from PySide6.QtCore import QDateTime,QTimer,Signal
 from ..config import APP_VERSION
-from ..models import Task
+from ..models import Task,task_display_name
 from ..services.task_service import TaskService
 from ..services.scheduler import TaskScheduler
 from ..services.sync_service import SyncService,MockTaskAdapter
@@ -11,11 +11,15 @@ from ..services.settings_service import SettingsService,MIN_SYNC_INTERVAL,MAX_SY
 from ..services.account_service import AccountService,AccountRepository
 from ..services.node_service import NodeService
 from ..services.review_service import ReviewService
+from ..services.api_config_service import ApiConfigService
+from ..services.task_group_service import TaskGroupService
 from ..workers import SchedulerWorker,SyncWorker,BackgroundRunner
 
-# 状态中文显示映射（0.1.2 新增 sending/retry_wait；0.1.5 新增 needs_review，见状态机说明）
+# 状态中文显示映射（0.1.2 新增 sending/retry_wait；0.1.5 新增 needs_review；
+# 0.1.6 新增外部状态映射落点 paused/stopped/completed/cancelled，均不可被调度领取）
 STATUS_LABELS={"pending":"待发送","sending":"发送中","retry_wait":"等待重试",
-               "simulated":"已模拟发送","failed":"失败","needs_review":"待人工核验"}
+               "simulated":"已模拟发送","failed":"失败","needs_review":"待人工核验",
+               "paused":"已暂停","stopped":"已停止","completed":"已完成","cancelled":"已取消"}
 
 def status_label(status:str)->str:
     return STATUS_LABELS.get(status,status)
@@ -359,6 +363,106 @@ class SettingsDialog(QDialog):
         self.settings.set_max_retries(self.retries.value())
         return interval
 
+class ApiConfigDialog(QDialog):
+    """外部平台 API 配置（0.1.6 TP-016 §3）。
+
+    API Key 密码形式显示；测试连接明确提示尚未配置真实接口（不伪造成功）；
+    自动同步启用/暂停与间隔在此保存；最近同步时间/结果/错误只读展示。
+    存储安全说明：当前本地明文保存，Windows 凭据加密存储尚未实现（见交付文档）。
+    """
+    def __init__(self,parent,api_config:ApiConfigService,settings:SettingsService):
+        super().__init__(parent); self.api=api_config; self.settings=settings
+        self.setWindowTitle("外部平台配置"); self.resize(560,420)
+        layout=QVBoxLayout(self)
+        hint=QLabel("当前未获得外部平台正式 API 文档：同步使用模拟数据源验证流程，不发起真实请求。\n"
+                    "API Key 以密码形式显示，不会写入日志；本地存储加密尚未实现（明文保存，请勿在共用电脑填写真实密钥）。")
+        hint.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:8px"); layout.addWidget(hint)
+        form=QFormLayout()
+        self.base_url=QLineEdit(); self.base_url.setPlaceholderText("https://平台地址（待正式 API 文档确定）")
+        self.api_key=QLineEdit(); self.api_key.setEchoMode(QLineEdit.Password)
+        self.api_key.setPlaceholderText("API Key（密码显示，不进日志）")
+        form.addRow("API 服务地址",self.base_url); form.addRow("API Key",self.api_key)
+        self.auto_sync=QCheckBox("启用自动同步（模拟数据源）")
+        self.interval=QSpinBox(); self.interval.setRange(MIN_SYNC_INTERVAL,MAX_SYNC_INTERVAL)
+        self.interval.setSuffix(" 秒"); self.interval.setValue(settings.get_sync_interval())
+        form.addRow("自动同步",self.auto_sync); form.addRow("同步间隔",self.interval)
+        layout.addLayout(form)
+        self.status_label=QLabel(); self.status_label.setStyleSheet("color:#174a78;background:#e8f1fb;padding:8px")
+        self.status_label.setWordWrap(True); layout.addWidget(self.status_label)
+        bar=QHBoxLayout()
+        for label,slot in [("保存配置",self.save_config),("清空配置",self.clear_config),
+                           ("测试连接",self.test_connection),("关闭",self.accept)]:
+            b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        layout.addLayout(bar); self.refresh()
+    def refresh(self):
+        config=self.api.get_config()
+        self.base_url.setText(config.get("base_url") or "")
+        self.api_key.setText(config.get("api_key") or "")
+        self.auto_sync.setChecked(bool(config.get("auto_sync_enabled",True)))
+        state={"unconfigured":"未配置","mock_only":"仅模拟（无真实接口资料）"}.get(
+            config.get("connection_state"),config.get("connection_state") or "未配置")
+        last_at=config.get("last_sync_at") or "尚未同步"
+        result=config.get("last_sync_result")
+        result_text=(f"新增 {result.get('inserted',0)} / 跳过 {result.get('skipped',0)} / 失败 {result.get('failed',0)}"
+                     if isinstance(result,dict) else "尚未同步")
+        error=config.get("last_sync_error") or "无"
+        self.status_label.setText(f"连接状态：{state}\n最近同步时间：{last_at}\n最近同步结果：{result_text}\n最近同步错误：{error}")
+    def save_config(self):
+        try:
+            self.api.save_config(self.base_url.text(),self.api_key.text())
+            self.api.set_auto_sync_enabled(self.auto_sync.isChecked())
+            self.settings.set_sync_interval(self.interval.value())
+            self.refresh()
+            QMessageBox.information(self,"配置已保存","API 配置已保存到本地（重启后保留）。\n"
+                "提醒：当前无真实接口资料，同步仍为模拟数据源；密钥存储加密尚未实现。")
+        except Exception as e: QMessageBox.warning(self,"无法保存",str(e))
+    def clear_config(self):
+        if QMessageBox.question(self,"确认清空","确定清空 API 地址与 API Key 吗？\n（自动同步开关与历史同步结果保留）",
+            QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+        self.api.clear_config(); self.refresh()
+    def test_connection(self):
+        result=self.api.test_connection()
+        QMessageBox.information(self,"连接测试（未发起真实请求）",result["message"])
+
+class TaskGroupDialog(QDialog):
+    """API 任务群配置（0.1.6 TP-016 §5）。
+
+    默认群名可配置/修改/启用停用；外部原始群名与实际企微群名严格区分，
+    映射规则缺失时安全处理（不自动等同）。映射管理界面为后续阶段预留。
+    """
+    def __init__(self,parent,task_group:TaskGroupService):
+        super().__init__(parent); self.groups=task_group
+        self.setWindowTitle("API 任务群配置"); self.resize(520,320)
+        layout=QVBoxLayout(self)
+        hint=QLabel("外部平台原始群名称 ≠ 实际企业微信群名称：导入时原始群名原样保留。\n"
+                    "没有明确映射规则时，程序不会自动把两者当作同一个名称（映射功能后续阶段实现）。\n"
+                    "任务执行前仍必须通过本机节点 wxid 精确匹配。")
+        hint.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:8px"); layout.addWidget(hint)
+        form=QFormLayout()
+        self.group_name=QLineEdit(); self.group_name.setPlaceholderText("默认 API 任务群名称")
+        self.enabled=QCheckBox("启用任务群配置")
+        form.addRow("默认群名称",self.group_name); form.addRow("启用状态",self.enabled)
+        layout.addLayout(form)
+        self.resolve_label=QLabel(); self.resolve_label.setStyleSheet("color:#174a78;padding:6px")
+        self.resolve_label.setWordWrap(True); layout.addWidget(self.resolve_label)
+        bar=QHBoxLayout()
+        for label,slot in [("保存",self.save),("关闭",self.accept)]:
+            b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        layout.addLayout(bar); self.refresh()
+    def refresh(self):
+        config=self.groups.get_config()
+        self.group_name.setText(config.get("default_group_name") or "")
+        self.enabled.setChecked(bool(config.get("enabled")))
+        mapped,status=self.groups.resolve_group(config.get("default_group_name") or "")
+        status_text={"mapped":"已有明确映射","unmapped":"映射规则缺失（安全处理：不自动等同实际企微群名）",
+                     "disabled":"配置已停用"}.get(status,status)
+        self.resolve_label.setText(f"当前映射状态：{status_text}\n映射结果：{mapped or '（无，保留外部原始群名）'}")
+    def save(self):
+        self.groups.set_group_name(self.group_name.text())
+        self.groups.set_enabled(self.enabled.isChecked())
+        self.refresh()
+        QMessageBox.information(self,"已保存","API 任务群配置已保存（重启后保留）。")
+
 class MainWindow(QMainWindow):
     # GUI 线程发出的触发信号：跨线程连接到 worker.run_once 时自动使用队列连接
     trigger_schedule=Signal()
@@ -373,8 +477,12 @@ class MainWindow(QMainWindow):
         self.service=TaskService(repo,node_service=self.node_service)
         self.scheduler=TaskScheduler(repo,account_service=self.account_service,settings=self.settings,
                                      node_service=self.node_service)
+        # 0.1.6：外部平台 API 配置与 API 任务群配置（本地持久化，重启保留）
+        self.api_config=ApiConfigService(repo)
+        self.task_group=TaskGroupService(repo)
         # 模拟同步：MockTaskAdapter 仅提供示例数据，不连接任何外部平台
-        self.sync=SyncService(repo, adapter=MockTaskAdapter(), node_service=self.node_service)
+        self.sync=SyncService(repo, adapter=MockTaskAdapter(), node_service=self.node_service,
+                              api_config=self.api_config, task_group=self.task_group)
         self._last_sync_summary="尚未同步"; self._last_schedule_summary="尚未运行"
         self._manual_sync_pending=False
         self.setWindowTitle(f"TaskPilot - 开发测试版 {APP_VERSION}"); self.resize(1150,700)
@@ -387,8 +495,11 @@ class MainWindow(QMainWindow):
         bar=QHBoxLayout()
         for label,slot in [("新增任务",self.add_task),("编辑任务",self.edit_task),("删除任务",self.delete_task),
                            ("模拟同步",self.manual_sync),("刷新",self.refresh),("节点配置",self.open_node_config),
-                           ("待核验任务",self.open_review),("发送日志",self.open_logs),("同步设置",self.open_settings)]:
+                           ("待核验任务",self.open_review),("发送日志",self.open_logs),("同步设置",self.open_settings),
+                           ("外部平台配置",self.open_api_config),("API任务群",self.open_task_group)]:
             b=QPushButton(label); b.clicked.connect(slot); bar.addWidget(b)
+        self.auto_sync_button=QPushButton(); self.auto_sync_button.clicked.connect(self.toggle_auto_sync)
+        bar.addWidget(self.auto_sync_button)
         layout.addLayout(bar)
         # 筛选行：状态下拉 + 群名称搜索 + wxid 搜索
         filter_bar=QHBoxLayout()
@@ -402,8 +513,12 @@ class MainWindow(QMainWindow):
         filter_bar.addWidget(QLabel("wxid"))
         self.wxid_search=QLineEdit(); self.wxid_search.setPlaceholderText("按账号标识模糊搜索")
         self.wxid_search.textChanged.connect(self.refresh); filter_bar.addWidget(self.wxid_search)
+        filter_bar.addWidget(QLabel("外部任务ID"))
+        self.external_search=QLineEdit(); self.external_search.setPlaceholderText("按外部任务 ID/标题查询")
+        self.external_search.textChanged.connect(self.refresh); filter_bar.addWidget(self.external_search)
         layout.addLayout(filter_bar)
-        self.table=QTableWidget(0,8); self.table.setHorizontalHeaderLabels(["ID","账号 wxid","群名称","消息内容","计划时间","状态","重试次数","来源"]); self.table.setSelectionBehavior(QTableWidget.SelectRows); self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        # 0.1.6：前 8 列列序保持不变（兼容既有界面约定），追加外部任务展示列
+        self.table=QTableWidget(0,12); self.table.setHorizontalHeaderLabels(["ID","账号 wxid","群名称","消息内容","计划时间","状态","重试次数","来源","显示名称","外部任务ID","同步时间","外部状态"]); self.table.setSelectionBehavior(QTableWidget.SelectRows); self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         layout.addWidget(self.table)
         # 同步/调度运行状态提示
         self.sync_status=QLabel(); self.schedule_status=QLabel()
@@ -429,8 +544,11 @@ class MainWindow(QMainWindow):
         self.schedule_timer=QTimer(self); self.schedule_timer.setInterval(5000)
         self.schedule_timer.timeout.connect(self.trigger_schedule.emit); self.schedule_timer.start()
         # 模拟自动同步定时器：间隔可配置（app_settings，默认 30 秒），数据源为 Mock 适配器
+        # 0.1.6：按 API 配置中的自动同步开关决定启动/暂停（默认启用，保持旧行为）
         self.sync_timer=QTimer(self); self.sync_timer.setInterval(self.settings.get_sync_interval()*1000)
-        self.sync_timer.timeout.connect(self.trigger_sync.emit); self.sync_timer.start()
+        self.sync_timer.timeout.connect(self.trigger_sync.emit)
+        if self.api_config.get_config().get("auto_sync_enabled",True): self.sync_timer.start()
+        self._update_auto_sync_button()
         self.refresh()
 
     # ---- 状态提示 ----
@@ -473,11 +591,17 @@ class MainWindow(QMainWindow):
         self._set_schedule_summary(f"执行异常：{message}")
         self.statusBar().showMessage(f"调度异常：{message}")
     def on_sync_done(self,result):
-        summary=(f"[模拟同步] 新增 {result.get('inserted',0)}，跳过 {result.get('skipped',0)}"
-                 f"（wxid不匹配 {result.get('skipped_wxid_mismatch',0)}，wxid为空 {result.get('skipped_wxid_empty',0)}），"
-                 f"失败 {result.get('failed',0)}")
+        if result.get("busy"):
+            self._set_sync_summary("已有同步进行中，本次跳过（不重复启动）")
+            if self._manual_sync_pending:
+                self._manual_sync_pending=False
+                QMessageBox.information(self,"模拟同步","已有同步任务正在进行，本次手动同步跳过（同一时间不重复启动）。")
+            return
+        summary=(f"[模拟同步] 获取 {result.get('fetched',0)}，新增 {result.get('inserted',0)}，跳过 {result.get('skipped',0)}"
+                 f"（重复 {result.get('skipped_duplicate',0)}，wxid不匹配 {result.get('skipped_wxid_mismatch',0)}，"
+                 f"wxid为空 {result.get('skipped_wxid_empty',0)}），失败 {result.get('failed',0)}")
         self._set_sync_summary(summary)
-        if result.get("inserted"): self.refresh()
+        if result.get("inserted") or result.get("status_changes"): self.refresh()
         self.statusBar().showMessage(summary)
         if self._manual_sync_pending:
             self._manual_sync_pending=False
@@ -515,16 +639,50 @@ class MainWindow(QMainWindow):
             self.sync_timer.setInterval(interval*1000)
             self._update_status_labels()
             self.statusBar().showMessage(f"设置已保存：同步间隔 {interval} 秒")
+    def open_api_config(self):
+        """0.1.6：外部平台配置入口（保存后同步开关/间隔立即生效）。"""
+        ApiConfigDialog(self,self.api_config,self.settings).exec()
+        config=self.api_config.get_config()
+        self.sync_timer.setInterval(self.settings.get_sync_interval()*1000)
+        if config.get("auto_sync_enabled",True):
+            if not self.sync_timer.isActive(): self.sync_timer.start()
+        else:
+            self.sync_timer.stop()
+        self._update_auto_sync_button(); self._update_status_labels()
+    def open_task_group(self):
+        """0.1.6：API 任务群配置入口。"""
+        TaskGroupDialog(self,self.task_group).exec()
+    def toggle_auto_sync(self):
+        """暂停/恢复自动同步（持久化到 API 配置；手动同步不受影响）。"""
+        enabled=bool(self.api_config.get_config().get("auto_sync_enabled",True))
+        self.api_config.set_auto_sync_enabled(not enabled)
+        if not enabled:
+            self.sync_timer.start()
+            self.statusBar().showMessage("自动同步已恢复（模拟数据源）")
+        else:
+            self.sync_timer.stop()
+            self.statusBar().showMessage("自动同步已暂停（可点击「模拟同步」手动执行）")
+        self._update_auto_sync_button(); self._update_status_labels()
+    def _update_auto_sync_button(self):
+        enabled=bool(self.api_config.get_config().get("auto_sync_enabled",True))
+        self.auto_sync_button.setText("暂停自动同步" if enabled else "恢复自动同步")
     def refresh(self):
         rows=self.service.search(status=self.status_filter.currentData(),
                                  group_keyword=self.group_search.text(),
-                                 wxid_keyword=self.wxid_search.text())
+                                 wxid_keyword=self.wxid_search.text(),
+                                 external_keyword=self.external_search.text())
         self.table.setRowCount(len(rows))
         keys=["id","wxid","group_name","message","scheduled_at","status","retry_count","source"]
         for i,row in enumerate(rows):
             for j,key in enumerate(keys):
                 text=status_label(row[key]) if key=="status" else str(row[key] if row[key] is not None else "")
                 self.table.setItem(i,j,QTableWidgetItem(text))
+            # 0.1.6 追加列：显示名称（API编号_标题，不替代外部编号）/外部ID/同步时间/外部状态
+            display=task_display_name(row.get("external_task_id"),row.get("title")) or "-"
+            extra=[display,row.get("external_task_id") or "-",row.get("synced_at") or "-",
+                   row.get("external_status") or "-"]
+            for j,text in enumerate(extra,start=len(keys)):
+                self.table.setItem(i,j,QTableWidgetItem(str(text)))
     def selected_id(self):
         r=self.table.currentRow()
         return int(self.table.item(r,0).text()) if r>=0 and self.table.item(r,0) else None
