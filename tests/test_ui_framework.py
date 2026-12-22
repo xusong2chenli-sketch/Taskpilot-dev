@@ -352,7 +352,7 @@ class WindowBehaviorTests(UiBase):
         self.assertEqual(self.win.size().width(), 1280)
         self.assertEqual(self.win.size().height(), 800)
         self.assertIn("TaskPilot", self.win.windowTitle())
-        self.assertIn("0.1.7", self.win.windowTitle())
+        self.assertIn("0.1.8", self.win.windowTitle())  # 0.1.8 版本收口同步更新（书面豁免，见测试报告）
 
     def test_maximize_and_restore(self):
         self.win.show()
