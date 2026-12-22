@@ -6,6 +6,24 @@ def _escape_like(keyword: str) -> str:
     """LIKE 模糊搜索转义：用户输入的 % _ \\ 按字面匹配。"""
     return keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
+# ---- TP-UI-003：平台来源归类（零迁移） ----
+# tasks 表无 platform 列：平台编码在 external_task_id 去重键前缀
+# （sync_service：hnwb/旧记录无前缀，其他平台 "{platform}:{id}"）。
+PLATFORM_PREFIXES = ("hnwb", "sxjob")
+
+def platform_of_external_id(external_id) -> str:
+    """从去重键解析平台来源：'sxjob:123'→sxjob；无前缀→hnwb（旧记录兼容口径）；
+    空/None→manual（手工任务）。未知前缀原样返回（不猜值）。"""
+    text = str(external_id or "").strip()
+    if not text:
+        return "manual"
+    head, sep, _ = text.partition(":")
+    if sep and head in PLATFORM_PREFIXES:
+        return head
+    if sep:
+        return head
+    return "hnwb"
+
 class TaskRepository:
     def __init__(self, db: Database): self.db = db
 
@@ -481,3 +499,178 @@ class TaskRepository:
         with self.db.transaction() as c:
             rows = c.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
+
+    # ---- TP-UI-003：工作台只读查询（不改表结构、零迁移） ----
+
+    def workbench_stats(self, today: str) -> dict:
+        """工作台四卡＋扩展统计（全部 SQLite 真实查询，禁止示例数字）。
+
+        口径：today_total=计划时间(scheduled_at)前10位等于今日的任务数；
+        today_success/today_failed/today_waiting=今日任务中分别处于
+        成功（simulated/completed）、失败（failed）、待执行（pending/retry_wait）的数量；
+        running_total/review_total=全库执行中（sending）/待人工核验（needs_review）；
+        all_total=全库任务数。空库全部为 0。"""
+        with self.db.transaction() as c:
+            row = c.execute("""SELECT
+                SUM(CASE WHEN substr(scheduled_at,1,10)=? THEN 1 ELSE 0 END) AS today_total,
+                SUM(CASE WHEN substr(scheduled_at,1,10)=? AND status IN ('simulated','completed')
+                    THEN 1 ELSE 0 END) AS today_success,
+                SUM(CASE WHEN substr(scheduled_at,1,10)=? AND status='failed'
+                    THEN 1 ELSE 0 END) AS today_failed,
+                SUM(CASE WHEN substr(scheduled_at,1,10)=? AND status IN ('pending','retry_wait')
+                    THEN 1 ELSE 0 END) AS today_waiting,
+                SUM(CASE WHEN status='sending' THEN 1 ELSE 0 END) AS running_total,
+                SUM(CASE WHEN status='needs_review' THEN 1 ELSE 0 END) AS review_total,
+                COUNT(*) AS all_total
+                FROM tasks""", (today, today, today, today)).fetchone()
+        return {k: int(row[k] or 0) for k in
+                ("today_total", "today_success", "today_failed", "today_waiting",
+                 "running_total", "review_total", "all_total")}
+
+    def workbench_tasks(self, keyword: str = "", status: Optional[str] = None,
+                        platform: Optional[str] = None, limit: int = 500) -> list[dict]:
+        """工作台任务列表：关键词（标题/外部编号/群名）＋状态精确＋平台来源筛选。
+
+        platform：hnwb/sxjob/manual/None（全部）。平台按去重键前缀归类
+        （platform_of_external_id），SQL 只做前缀过滤，逐行再精确归类。
+        附最近一次发送日志结果（last_result/last_success，子查询）。"""
+        sql = """SELECT t.*,
+            (SELECT l.detail FROM send_logs l WHERE l.task_id=t.id ORDER BY l.id DESC LIMIT 1) AS last_result,
+            (SELECT l.success FROM send_logs l WHERE l.task_id=t.id ORDER BY l.id DESC LIMIT 1) AS last_success
+            FROM tasks t WHERE 1=1"""
+        params: list = []
+        if status:
+            sql += " AND t.status=?"
+            params.append(status)
+        if keyword:
+            sql += (" AND (t.title LIKE ? ESCAPE '\\' OR t.external_task_id LIKE ? ESCAPE '\\'"
+                    " OR t.group_name LIKE ? ESCAPE '\\')")
+            kw = "%" + _escape_like(keyword) + "%"
+            params.extend([kw, kw, kw])
+        if platform == "manual":
+            sql += " AND (t.external_task_id IS NULL OR t.external_task_id='')"
+        elif platform == "hnwb":
+            # 无前缀（含 NULL/空以外）＝hnwb/旧记录口径；手工任务由 manual 分支承接
+            sql += (" AND t.external_task_id IS NOT NULL AND t.external_task_id!=''"
+                    " AND t.external_task_id NOT LIKE '%:%'")
+        elif platform:
+            sql += " AND t.external_task_id LIKE ? ESCAPE '\\'"
+            params.append(_escape_like(platform) + ":%")
+        sql += " ORDER BY t.updated_at DESC, t.id DESC LIMIT ?"
+        params.append(int(limit))
+        with self.db.transaction() as c:
+            rows = c.execute(sql, params).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["platform"] = platform_of_external_id(d.get("external_task_id"))
+            if platform and d["platform"] != platform:
+                continue  # 未知前缀等边界：精确归类后剔除，不猜值
+            out.append(d)
+        return out
+
+    def task_execution_summary(self, task_id: int) -> Optional[dict]:
+        """单任务执行统计（仅真实执行记录，不虚构进度）。
+
+        total_attempts=执行记录总数；success/failed/needs_review/inflight 按
+        send_executions.status 统计；last_started_at/last_finished_at 取最近执行。
+        任务不存在返回 None。"""
+        with self.db.transaction() as c:
+            t = c.execute("SELECT id FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if t is None:
+                return None
+            rows = c.execute("""SELECT status, COUNT(*) AS n FROM send_executions
+                WHERE task_id=? GROUP BY status""", (task_id,)).fetchall()
+            last = c.execute("""SELECT started_at, finished_at FROM send_executions
+                WHERE task_id=? ORDER BY attempt DESC, id DESC LIMIT 1""", (task_id,)).fetchone()
+        counts = {r["status"]: int(r["n"]) for r in rows}
+        total = sum(counts.values())
+        success = counts.get("simulated", 0) + counts.get("completed", 0) + counts.get("success", 0)
+        failed = counts.get("failed", 0)
+        review = counts.get("needs_review", 0)
+        inflight = counts.get("authorized", 0) + counts.get("sending", 0)
+        return {"task_id": int(task_id), "total_attempts": total,
+                "success": success, "failed": failed, "needs_review": review,
+                "inflight": inflight,
+                "last_started_at": last["started_at"] if last else None,
+                "last_finished_at": last["finished_at"] if last else None}
+
+    def task_content_ledger(self, task_id: int) -> list[dict]:
+        """内容账簿：每条执行记录一行（序号/状态/时间/详情/模拟标记）。
+
+        数据模型现状：一个任务一条消息内容，多次执行产生多条记录；
+        账簿按执行记录呈现（不虚构多条内容）。附任务消息摘要供界面展示。
+        任务不存在返回 []。"""
+        with self.db.transaction() as c:
+            t = c.execute("SELECT message, title FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if t is None:
+                return []
+            rows = c.execute("""SELECT id, attempt, status, simulated, detail,
+                    started_at, finished_at FROM send_executions
+                WHERE task_id=? ORDER BY attempt, id""", (task_id,)).fetchall()
+        message = t["message"] or ""
+        summary = message.strip().splitlines()[0][:80] if message.strip() else (t["title"] or "（无内容）")
+        return [{"seq": i + 1, "execution_id": r["id"], "attempt": r["attempt"],
+                 "status": r["status"], "simulated": bool(r["simulated"]),
+                 "detail": r["detail"], "started_at": r["started_at"],
+                 "finished_at": r["finished_at"], "summary": summary,
+                 "full_message": message}
+                for i, r in enumerate(rows)]
+
+    def runtime_events(self, limit: int = 300, level: Optional[str] = None,
+                       source: Optional[str] = None) -> list[dict]:
+        """运行事件流（只读聚合既有日志表，按时间倒序）。
+
+        来源：send（send_logs）/status（sync_status_logs）/review（review_logs）。
+        level：info/warning/error（send 失败=error、核验=warning、状态变化=info，
+        状态变化 reason 含"失败/错误/异常"升级为 warning）。
+        时间统一 ISO：SQLite CURRENT_TIMESTAMP（UTC 空格分隔）转本地 ISO。
+        不读取任何含密钥的配置原文。"""
+        from datetime import datetime, timezone
+        def _iso(text):
+            if not text:
+                return ""
+            try:
+                if "T" in text:
+                    return text
+                dt = datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                return dt.astimezone().strftime("%Y-%m-%dT%H:%M:%S")
+            except ValueError:
+                return text
+        events: list[dict] = []
+        with self.db.transaction() as c:
+            if source in (None, "send"):
+                for r in c.execute("""SELECT l.id, l.task_id, l.success, l.detail, l.simulated,
+                        l.created_at, t.external_task_id FROM send_logs l
+                        LEFT JOIN tasks t ON t.id=l.task_id ORDER BY l.id DESC LIMIT ?""",
+                        (int(limit),)).fetchall():
+                    ok = bool(r["success"])
+                    events.append({"time": _iso(r["created_at"]),
+                                   "level": "info" if ok else "error",
+                                   "source": "send", "task_id": r["task_id"],
+                                   "external_task_id": r["external_task_id"],
+                                   "simulated": bool(r["simulated"]),
+                                   "text": ("模拟发送成功：" if r["simulated"] and ok else
+                                            ("发送成功：" if ok else "发送失败：")) + (r["detail"] or "")})
+            if source in (None, "status"):
+                for r in c.execute("""SELECT id, task_id, external_task_id, source, external_status,
+                        from_status, to_status, reason, created_at FROM sync_status_logs
+                        ORDER BY id DESC LIMIT ?""", (int(limit),)).fetchall():
+                    reason = r["reason"] or ""
+                    lvl = "warning" if any(k in reason for k in ("失败", "错误", "异常")) else "info"
+                    events.append({"time": _iso(r["created_at"]), "level": lvl,
+                                   "source": "status", "task_id": r["task_id"],
+                                   "external_task_id": r["external_task_id"], "simulated": None,
+                                   "text": f"状态变化：{r['from_status'] or '—'} → {r['to_status'] or '—'}"
+                                           + (f"（{reason}）" if reason else "")})
+            if source in (None, "review"):
+                for r in c.execute("""SELECT id, task_id, action, reason, result, operator, created_at
+                        FROM review_logs ORDER BY id DESC LIMIT ?""", (int(limit),)).fetchall():
+                    events.append({"time": _iso(r["created_at"]), "level": "warning",
+                                   "source": "review", "task_id": r["task_id"],
+                                   "external_task_id": None, "simulated": None,
+                                   "text": f"人工核验：{r['action']}（{r['result']}）{r['reason'] or ''}"})
+        if level:
+            events = [e for e in events if e["level"] == level]
+        events.sort(key=lambda e: e["time"], reverse=True)
+        return events[:int(limit)]

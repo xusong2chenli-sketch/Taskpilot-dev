@@ -24,6 +24,14 @@ DANGER_BG = "#FBEAEA"
 NEUTRAL = "#8A94A0"          # 普通灰
 NEUTRAL_BG = "#F0F2F5"
 
+# TP-UI-003 §11：左侧深蓝导航（用户确认视觉稿）
+SIDEBAR_DARK = "#1D2B4F"         # 深蓝底
+SIDEBAR_DARK_HOVER = "#27395F"   # 悬停
+SIDEBAR_DARK_ACTIVE = "#2E4370"  # 选中底
+SIDEBAR_TEXT = "#C6D2E6"         # 导航文字浅灰蓝
+SIDEBAR_TEXT_DIM = "#7E8CA8"     # 分区标题
+SIDEBAR_ACCENT = "#5B8DEF"       # 选中高亮条/品牌
+
 FONT_FAMILY = '"Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif'
 RADIUS = 6                   # 统一圆角
 BUTTON_HEIGHT = 32           # 统一按钮高度
@@ -56,19 +64,19 @@ def build_qss() -> str:
 QMainWindow, QDialog {{ background: {BG}; }}
 QWidget#Workspace {{ background: {WORKSPACE}; }}
 
-/* ---- 侧边导航 ---- */
-QWidget#Sidebar {{ background: {SIDEBAR_BG}; border-right: 1px solid {BORDER}; }}
-QLabel#SidebarBrand {{ font-size: 18px; font-weight: bold; color: {PRIMARY}; padding: 18px 16px 4px 16px; }}
-QLabel#SidebarSlogan {{ color: {TEXT_SECONDARY}; font-size: 11px; padding: 0 16px 10px 16px; }}
-QLabel#NavSection {{ color: {TEXT_SECONDARY}; font-size: 11px; font-weight: bold; padding: 12px 16px 4px 16px; }}
+/* ---- 侧边导航（TP-UI-003 §11：深蓝底、选中高亮） ---- */
+QWidget#Sidebar {{ background: {SIDEBAR_DARK}; border-right: 1px solid {SIDEBAR_DARK}; }}
+QLabel#SidebarBrand {{ font-size: 18px; font-weight: bold; color: #FFFFFF; padding: 18px 16px 4px 16px; }}
+QLabel#SidebarSlogan {{ color: {SIDEBAR_TEXT_DIM}; font-size: 11px; padding: 0 16px 10px 16px; }}
+QLabel#NavSection {{ color: {SIDEBAR_TEXT_DIM}; font-size: 11px; font-weight: bold; padding: 12px 16px 4px 16px; }}
 QPushButton[navItem="true"] {{
     text-align: left; padding: 9px 16px; border: 0; border-radius: 0;
-    background: transparent; color: {TEXT}; font-size: 13px;
+    background: transparent; color: {SIDEBAR_TEXT}; font-size: 13px;
 }}
-QPushButton[navItem="true"]:hover {{ background: {NEUTRAL_BG}; }}
+QPushButton[navItem="true"]:hover {{ background: {SIDEBAR_DARK_HOVER}; color: #FFFFFF; }}
 QPushButton[navItem="true"]:checked {{
-    background: {PRIMARY_LIGHT}; color: {PRIMARY}; font-weight: bold;
-    border-left: 3px solid {PRIMARY};
+    background: {SIDEBAR_DARK_ACTIVE}; color: #FFFFFF; font-weight: bold;
+    border-left: 3px solid {SIDEBAR_ACCENT};
 }}
 
 /* ---- 顶部状态栏 ---- */
@@ -82,6 +90,21 @@ QLabel#TopBarChip {{ color: {TEXT_SECONDARY}; font-size: 12px; padding: 4px 10px
     background: {NEUTRAL_BG}; border-radius: 4px; }}
 QLabel#TopBarChipWarn {{ color: {WARNING}; font-size: 12px; padding: 4px 10px;
     background: {WARNING_BG}; border-radius: 4px; }}
+/* TP-UI-003 §3.1/§11：运行模式醒目徽标（模拟=橙底，真实只读=蓝底）与平台独立状态 */
+QLabel#TopBarChipMode {{ color: #9B5B00; font-size: 12px; font-weight: bold; padding: 4px 10px;
+    background: {WARNING_BG}; border: 1px solid {WARNING}; border-radius: 4px; }}
+QLabel#TopBarChipReal {{ color: {PRIMARY_DARK}; font-size: 12px; font-weight: bold; padding: 4px 10px;
+    background: {PRIMARY_LIGHT}; border: 1px solid {PRIMARY}; border-radius: 4px; }}
+QLabel#TopBarChipOk {{ color: {SUCCESS}; font-size: 12px; padding: 4px 10px;
+    background: {SUCCESS_BG}; border-radius: 4px; }}
+QLabel#TopBarChipErr {{ color: {DANGER}; font-size: 12px; padding: 4px 10px;
+    background: {DANGER_BG}; border-radius: 4px; }}
+QLabel#TopBarTime {{ color: {TEXT_SECONDARY}; font-size: 12px; padding: 4px 6px; }}
+
+/* ---- 进度条（TP-UI-003 §4 统一圆角/主色） ---- */
+QProgressBar {{ background: {NEUTRAL_BG}; border: 1px solid {BORDER}; border-radius: {RADIUS}px;
+    min-height: 14px; max-height: 18px; text-align: center; color: {TEXT}; font-size: 11px; }}
+QProgressBar::chunk {{ background: {PRIMARY}; border-radius: {RADIUS - 1}px; }}
 
 /* ---- 按钮（主/次/危险，统一高度） ---- */
 QPushButton {{

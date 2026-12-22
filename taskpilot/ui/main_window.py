@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
     QTableWidget,QTableWidgetItem,QMessageBox,QDialog,QFormLayout,QLineEdit,QTextEdit,QDateTimeEdit,
-    QComboBox,QSpinBox,QInputDialog,QCheckBox,QStackedWidget,QSystemTrayIcon,QMenu)
+    QComboBox,QSpinBox,QInputDialog,QCheckBox,QStackedWidget,QSystemTrayIcon,QMenu,QSizePolicy)
 from PySide6.QtCore import QDateTime,QTimer,Signal,Qt
 from PySide6.QtGui import QIcon,QPixmap,QPainter,QColor
 from ..config import APP_VERSION
@@ -19,6 +19,7 @@ from ..adapters.sxjob_api_adapter import SxjobApiAdapter,SxjobReadonlyClient  # 
 from ..services.task_group_service import TaskGroupService
 from ..services.group_mapping_service import GroupMappingService  # TP-API-001-R1：外部群标识映射
 from ..services.job_info_service import JobInfoService  # TP-API-001-R1：职位消息
+from ..services.workbench_service import WorkbenchService  # TP-UI-003：工作台只读统计/日志/账簿服务
 from ..workers import SchedulerWorker,SyncWorker,BackgroundRunner,PlatformQueryWorker
 # TP-UI-001：统一壳组件与页面（STATUS_LABELS/status_label 唯一定义处迁至 status_badge，
 # 此处导入保持 main_window 命名空间同名，旧测试 patch/引用兼容）
@@ -516,6 +517,9 @@ class MainWindow(QMainWindow):
         self.api_configs={PLATFORM_HNWB:ApiConfigService(repo,PLATFORM_HNWB),
                           PLATFORM_SXJOB:ApiConfigService(repo,PLATFORM_SXJOB)}
         self.api_config=self.api_configs[PLATFORM_HNWB]
+        # TP-UI-003：工作台只读数据服务（统计/任务列表/详情账簿/平台状态/系统状态/事件日志）。
+        # UI 不拼 SQL：全部取数经 WorkbenchService → repository 只读方法。
+        self.workbench=WorkbenchService(repo,node_service=self.node_service,api_configs=self.api_configs)
         self.task_group=TaskGroupService(repo)
         # TP-API-001-R1：外部群标识（chat_id）映射与群列表/标签缓存服务
         # R2：两平台外部群映射分别存储（external_group_mapping[_sxjob]），不能混用
@@ -559,6 +563,9 @@ class MainWindow(QMainWindow):
         self._ui_settings=load_ui_settings(repo)
         self._force_quit=False
         self.sidebar=Sidebar(); self.topbar=TopBar(); self.stack=QStackedWidget()
+        # TP-UI-003 §4/§6-11：堆栈不把各页最小尺寸之和传播给主窗口（否则窗口被撑到
+        # 1072×1123 无法缩小，窄窗抽屉模式不触发）；页面内部自行滚动/切抽屉保证可读。
+        self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.pages={"dashboard":DashboardPage(self),"tasks":TaskPage(self),
                     "schedule":SchedulePage(self),"groups":GroupPage(self),
                     "sync":SyncPage(self),"history":HistoryPage(self),
@@ -650,6 +657,10 @@ class MainWindow(QMainWindow):
         self.topbar.refresh(node["state"],node.get("wxid") or "",
                             bool(config.get("auto_sync_enabled",True)),
                             config.get("last_sync_at") or "",self.settings.get_sync_interval())
+        # TP-UI-003：双平台连接状态/运行模式/授权标识（真实服务口径，单平台异常不影响另一平台展示）
+        if getattr(self,"workbench",None) is not None:
+            try: self.topbar.refresh_platforms(self.workbench.get_platform_states())
+            except Exception: pass  # 顶栏降级不阻塞主界面；平台页内仍如实展示状态与错误
     def _update_node_status(self):
         node=self.node_service.get_node()
         if node["state"]=="configured" and node["wxid"]:
@@ -821,10 +832,14 @@ class MainWindow(QMainWindow):
 
     # ---- 界面操作 ----
     def _set_sync_btn_enabled(self,enabled):
-        """TP-UI-002：手动同步按钮防重复点击（同步期间禁用，结束/异常回调恢复）。"""
+        """TP-UI-002：手动同步按钮防重复点击（同步期间禁用，结束/异常回调恢复）。
+        TP-UI-003：工作台底部控制栏「立即同步」按钮同一口径联动。"""
         page=getattr(self,"sync_page",None)
         btn=getattr(page,"sync_btn",None) if page is not None else None
         if btn is not None: btn.setEnabled(enabled)
+        dash=getattr(self,"dashboard_page",None)
+        dbtn=getattr(dash,"sync_btn",None) if dash is not None else None
+        if dbtn is not None: dbtn.setEnabled(enabled)
     def manual_sync(self):
         self._manual_sync_pending=True
         self._set_sync_summary("手动同步进行中…")

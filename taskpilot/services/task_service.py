@@ -39,3 +39,55 @@ class TaskService:
                                       group_keyword=(group_keyword or "").strip(),
                                       wxid_keyword=(wxid_keyword or "").strip(),
                                       external_keyword=(external_keyword or "").strip())
+
+    # ---- TP-UI-003：任务控制（暂停/继续/停止，任务书 §3.6） ----
+    # 安全边界与 apply_external_status 默认允许集一致：
+    # 仅 pending/retry_wait/paused/stopped 可变更；sending/needs_review/终态一律拒绝。
+    # 不提供任何快捷重发：继续=恢复待发送调度，重试由调度器既有退避逻辑负责。
+
+    def pause_task(self, task_id: int, reason: str = "用户在工作台暂停任务") -> bool:
+        row = self.repo.get(task_id)
+        if row is None:
+            raise ValueError("任务不存在或已被删除")
+        if row["status"] not in ("pending", "retry_wait"):
+            raise ValueError(f"当前状态「{row['status']}」不允许暂停：仅待发送/等待重试任务可暂停")
+        return self.repo.apply_external_status(task_id, "paused", "local_paused",
+                                               reason=reason, source="ui")
+
+    def resume_task(self, task_id: int, reason: str = "用户在工作台继续任务") -> bool:
+        row = self.repo.get(task_id)
+        if row is None:
+            raise ValueError("任务不存在或已被删除")
+        if row["status"] not in ("paused", "stopped"):
+            raise ValueError(f"当前状态「{row['status']}」不允许继续：仅已暂停/已停止任务可恢复")
+        return self.repo.apply_external_status(task_id, "pending", "local_resumed",
+                                               reason=reason, source="ui")
+
+    def stop_task(self, task_id: int, reason: str = "用户在工作台停止任务") -> bool:
+        row = self.repo.get(task_id)
+        if row is None:
+            raise ValueError("任务不存在或已被删除")
+        if row["status"] not in ("pending", "retry_wait", "paused"):
+            raise ValueError(f"当前状态「{row['status']}」不允许停止：仅待发送/等待重试/已暂停任务可停止")
+        return self.repo.apply_external_status(task_id, "stopped", "local_stopped",
+                                               reason=reason, source="ui")
+
+    def stop_all_tasks(self, reason: str = "用户在工作台停止全部任务") -> dict:
+        """停止全部可停止任务（待发送/等待重试/已暂停）。
+
+        作用范围：逐条走 stop_task 同一安全边界；sending/needs_review/终态跳过，
+        绝不打断在途发送。返回 {"stopped": [...id], "skipped": [(id, status, 原因)]}。"""
+        stopped, skipped = [], []
+        for row in self.repo.list_all():
+            tid, status = row["id"], row["status"]
+            if status in ("pending", "retry_wait", "paused"):
+                try:
+                    if self.stop_task(tid, reason=reason):
+                        stopped.append(tid)
+                    else:
+                        skipped.append((tid, status, "状态已变化，未停止"))
+                except ValueError as exc:
+                    skipped.append((tid, status, str(exc)))
+            else:
+                skipped.append((tid, status, "在途发送/待核验/终态任务不受影响"))
+        return {"stopped": stopped, "skipped": skipped}
