@@ -114,7 +114,7 @@ class DashboardPage(QWidget):
         # 响应式：本页允许收缩到窄窗，分栏内部滚动/抽屉切换保证内容可读。
         layout.setSizeConstraint(QVBoxLayout.SetNoConstraint)
 
-        # ---- 顶部统计区：四张横向卡片（带彩色图标块，真实查询，空库为 0） ----
+        # ---- 顶部统计区：四张横向卡片（紧凑版，减少垂直占用） ----
         cards = QHBoxLayout()
         cards.setSpacing(theme.SPACING)
         self.card_today = StatusCard("今日任务", "口径：计划时间为今日的任务数",
@@ -128,7 +128,10 @@ class DashboardPage(QWidget):
         self._stat_cards = [self.card_today, self.card_success, self.card_failed, self.card_waiting]
         for card in self._stat_cards:
             cards.addWidget(card)
-        layout.addLayout(cards)
+        cards_w = QWidget()
+        cards_w.setLayout(cards)
+        cards_w.setMaximumHeight(90)
+        layout.addWidget(cards_w)
         self.extra_stats = QLabel()
         self.extra_stats.setObjectName("PageSubtitle")
         layout.addWidget(self.extra_stats)

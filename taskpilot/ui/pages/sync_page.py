@@ -12,7 +12,8 @@ TP-API-001-R2（用户要求1/2/8）：平台切换（hnwb / sxjob）分别配�
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QLineEdit, QCheckBox, QSpinBox, QFormLayout, QTableWidget, QHeaderView,
-                               QTableWidgetItem, QMessageBox, QComboBox, QDialog, QTextEdit, QFrame)
+                               QTableWidgetItem, QMessageBox, QComboBox, QDialog, QTextEdit, QFrame,
+                               QScrollArea)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItemModel
 
@@ -53,15 +54,26 @@ class SyncPage(QWidget):
         super().__init__()
         self.win = win
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 8)
-        layout.setSpacing(theme.SPACING)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         header = PageHeader("平台数据同步", "外部平台 API 配置与同步 · 当前为模拟数据源（Mock），未连接外部平台")
         self.subtitle = header.subtitle_label
         layout.addWidget(header)
-        layout.addWidget(hint("hnwb.net 支持模拟平台与真实平台只读模式；sxjob.net 仅真实只读（职位列表 /job/list）。"
-                              "真实模式本阶段仅读取数据，不发送、不回写、不修改平台任务。"
-                              "API Key 以密码形式显示、保存后掩码展示，不会写入日志；"
-                              "本地存储使用 Windows DPAPI 加密（当前用户范围），加密不可用时拒绝保存并明确提示（不再明文回退）。", "warn"))
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll_w = QWidget()
+        cl = QVBoxLayout(scroll_w)
+        cl.setContentsMargins(16, 12, 16, 8)
+        cl.setSpacing(theme.SPACING)
+        scroll.setWidget(scroll_w)
+        layout.addWidget(scroll, 1)
+
+        cl.addWidget(hint("hnwb.net 支持模拟平台与真实平台只读模式；sxjob.net 仅真实只读（职位列表 /job/list）。"
+                          "真实模式本阶段仅读取数据，不发送、不回写、不修改平台任务。"
+                          "API Key 以密码形式显示、保存后掩码展示，不会写入日志；"
+                          "本地存储使用 Windows DPAPI 加密（当前用户范围），加密不可用时拒绝保存并明确提示（不再明文回退）。", "warn"))
         # TP-API-001-R2（用户要求1/2）：平台选择——两平台配置/连接状态/同步结果互相独立
         platform_row = QHBoxLayout()
         platform_row.addWidget(QLabel("平台"))
@@ -72,13 +84,16 @@ class SyncPage(QWidget):
         self.platform_combo.currentIndexChanged.connect(self._on_platform_changed)
         platform_row.addWidget(self.platform_combo)
         platform_row.addStretch(1)
-        layout.addLayout(platform_row)
+        cl.addLayout(platform_row)
         # TP-API-001 §9 / R1：模式醒目标注（常驻，不可关闭；文案随模式切换）
         self.mock_banner = hint("当前连接的是 TaskPilot 本地模拟平台，不是真实业务平台。"
                                 "模拟平台需独立启动（python -m mock_platform），通过真实 HTTP 请求同步；"
                                 "未配置模拟地址时使用内置示例数据（Mock）。", "warn")
-        layout.addWidget(self.mock_banner)
+        cl.addWidget(self.mock_banner)
         form = QFormLayout()
+        form.setSpacing(8)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setContentsMargins(0, 4, 0, 4)
         # TP-API-001 §9 / R1：API 模式选择——模拟平台与真实平台只读均可选
         # R2：sxjob 无模拟服务，选中 sxjob 时本行隐藏（固定真实只读语义）
         self.api_mode = QComboBox()
@@ -118,11 +133,11 @@ class SyncPage(QWidget):
         self.interval.setSuffix(" 秒")
         form.addRow("自动同步", self.auto_sync)
         form.addRow("同步间隔", self.interval)
-        layout.addLayout(form)
+        cl.addLayout(form)
         self.status_label = QLabel()
         self.status_label.setObjectName("HintInfo")
         self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
+        cl.addWidget(self.status_label)
         # 操作栏拆为两行，防止按钮过多挤压（D-003）
         bar1 = QHBoxLayout()
         self.save_btn = None
@@ -142,7 +157,7 @@ class SyncPage(QWidget):
             elif label == "手动同步（模拟）":
                 self.sync_btn = b
         bar1.addStretch(1)
-        layout.addLayout(bar1)
+        cl.addLayout(bar1)
         bar2 = QHBoxLayout()
         for label, slot, kind in [("清空配置", self.clear_config, "danger"),
                                   ("刷新", self.refresh, "secondary")]:
@@ -164,7 +179,7 @@ class SyncPage(QWidget):
         self.template_btn.clicked.connect(self.edit_job_template)
         bar2.addWidget(self.template_btn)
         bar2.addStretch(1)
-        layout.addLayout(bar2)
+        cl.addLayout(bar2)
 
         log_card, log_lay = _card_frame("同步日志（外部状态变化与同步结果记录，来自数据库；不含 API Key）")
         self.log_table = QTableWidget(0, 6)
@@ -175,7 +190,7 @@ class SyncPage(QWidget):
         log_lay.addWidget(self.log_table, 1)
         self.empty = empty_label("暂无同步日志：执行手动同步或等待自动同步后产生记录")
         log_lay.addWidget(self.empty)
-        layout.addWidget(log_card, 1)
+        cl.addWidget(log_card, 1)
 
     # ---- TP-API-001-R2：平台切换（配置/状态/错误互相独立） ----
     def _platform(self):

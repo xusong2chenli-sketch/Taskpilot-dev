@@ -33,22 +33,22 @@ class StatusCard(QFrame):
         self._accent_color = color_map.get(icon_kind, theme.PRIMARY)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 0, 20, 16)
+        layout.setContentsMargins(14, 0, 14, 8)
         layout.setSpacing(0)
 
-        # 顶部色彩装饰条（4px，匹配 HTML 原型 ::before height:4px）
+        # 顶部色彩装饰条（3px）
         self._color_bar = QFrame()
-        self._color_bar.setFixedHeight(4)
+        self._color_bar.setFixedHeight(3)
         self._color_bar.setStyleSheet(
             f"background: {self._accent_color}; "
             f"border-radius: {theme.RADIUS}px {theme.RADIUS}px 0 0;"
         )
         layout.addWidget(self._color_bar)
 
-        # 内容区（带右侧图标占位）
+        # 内容区（紧凑布局）
         body = QVBoxLayout()
-        body.setContentsMargins(0, 16, 0, 0)
-        body.setSpacing(6)
+        body.setContentsMargins(0, 6, 0, 0)
+        body.setSpacing(2)
 
         # 标题行（标题 + 右侧图标块）
         title_row = QHBoxLayout()
@@ -56,34 +56,36 @@ class StatusCard(QFrame):
         self.title_label = QLabel(title)
         self.title_label.setObjectName("CardTitle")
         title_row.addWidget(self.title_label, 1)
-        # 右侧 48×48 半透明彩色图标块（HTML 原型 stat-icon）
+        # 右侧 28×28 半透明彩色图标块（紧凑版）
         self._icon_block = QLabel(icon_text or "")
-        self._icon_block.setFixedSize(48, 48)
+        self._icon_block.setFixedSize(28, 28)
         self._icon_block.setAlignment(Qt.AlignCenter)
         self._icon_block.setStyleSheet(
             f"background: {self._accent_color}; color: rgba(255,255,255,0.85); "
-            f"font-size: 28px; font-weight: bold; border-radius: 14px;"
+            f"font-size: 16px; font-weight: bold; border-radius: 8px;"
         )
         title_row.addWidget(self._icon_block)
         body.addLayout(title_row)
 
-        # 数值（42px/800，匹配 HTML 原型 stat-value）
+        # 数值（28px，紧凑版）
         self.value_label = QLabel("—")
         self.value_label.setObjectName("CardValue")
+        self.value_label.setStyleSheet("font-size: 28px; font-weight: 800;")
         body.addWidget(self.value_label)
 
-        # 率值+备注行
+        # 率值+备注行（隐藏备注，节省空间）
         bottom = QHBoxLayout()
         bottom.setContentsMargins(0, 0, 0, 0)
-        bottom.setSpacing(8)
+        bottom.setSpacing(6)
         self._rate_label = QLabel("")
         self._rate_label.setStyleSheet(
-            f"color: {theme.SUCCESS}; font-size: 13px; font-weight: bold;"
+            f"color: {theme.SUCCESS}; font-size: 12px; font-weight: bold;"
         )
         bottom.addWidget(self._rate_label)
-        self.note_label = QLabel(note)
+        self.note_label = QLabel("")
         self.note_label.setObjectName("CardNote")
         self.note_label.setWordWrap(True)
+        self.note_label.setVisible(False)
         bottom.addWidget(self.note_label, 1)
         body.addLayout(bottom)
 

@@ -11,7 +11,8 @@
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QLineEdit, QCheckBox, QFormLayout, QTableWidget, QHeaderView,
-                               QTableWidgetItem, QMessageBox, QAbstractItemView, QComboBox, QFrame)
+                               QTableWidgetItem, QMessageBox, QAbstractItemView, QComboBox, QFrame,
+                               QScrollArea)
 
 from ...services.api_config_service import PLATFORM_HNWB, PLATFORM_SXJOB, PLATFORM_LABELS
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
@@ -52,28 +53,39 @@ class GroupPage(QWidget):
         self.win = win
         self._busy = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 8)
-        layout.setSpacing(theme.SPACING)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         header = PageHeader("群配置管理", "API 任务群配置 · 外部群名与实际企微群名严格区分")
         layout.addWidget(header)
-        layout.addWidget(hint("外部平台原始群名称 ≠ TaskPilot 的 API 任务群配置 ≠ 实际企业微信群名称："
-                              "导入时原始群名原样保留；只有本页明确维护的映射规则才会把外部群名"
-                              "对应到实际企微群名，没有规则时程序不会自动把三者当作同一个群。"
-                              "任务执行前仍必须通过本机节点 wxid 精确匹配。", "warn"))
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll_w = QWidget()
+        cl = QVBoxLayout(scroll_w)
+        cl.setContentsMargins(16, 12, 16, 8)
+        cl.setSpacing(theme.SPACING)
+        scroll.setWidget(scroll_w)
+        layout.addWidget(scroll, 1)
+
+        cl.addWidget(hint("外部平台原始群名称 ≠ TaskPilot 的 API 任务群配置 ≠ 实际企业微信群名称："
+                          "导入时原始群名原样保留；只有本页明确维护的映射规则才会把外部群名"
+                          "对应到实际企微群名，没有规则时程序不会自动把三者当作同一个群。"
+                          "任务执行前仍必须通过本机节点 wxid 精确匹配。", "warn"))
         form = QFormLayout()
         self.group_name = QLineEdit()
         self.group_name.setPlaceholderText("默认 API 任务群名称（外部平台原始群名）")
         self.enabled = QCheckBox("启用任务群配置")
         form.addRow("外部平台任务群名称", self.group_name)
         form.addRow("启用状态", self.enabled)
-        layout.addLayout(form)
+        cl.addLayout(form)
         self.resolve_label = QLabel()
         self.resolve_label.setObjectName("HintInfo")
         self.resolve_label.setWordWrap(True)
-        layout.addWidget(self.resolve_label)
+        cl.addWidget(self.resolve_label)
         self.meta_label = QLabel()
         self.meta_label.setObjectName("PageSubtitle")
-        layout.addWidget(self.meta_label)
+        cl.addWidget(self.meta_label)
         bar = QHBoxLayout()
         self.save_btn = QPushButton("保存配置")
         self.save_btn.clicked.connect(self.save)
@@ -83,7 +95,7 @@ class GroupPage(QWidget):
         bar.addWidget(self.save_btn)
         bar.addWidget(self.refresh_btn)
         bar.addStretch(1)
-        layout.addLayout(bar)
+        cl.addLayout(bar)
 
         mt_card, mt_lay = _card_frame("群映射关系（外部平台群名称 → 本机企微实际群名称）")
         # 输入行：两个输入框 + 新增按钮
@@ -117,16 +129,17 @@ class GroupPage(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.itemSelectionChanged.connect(self._on_mapping_selected)
         self.table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
+        self.table.setMinimumHeight(160)
         mt_lay.addWidget(self.table, 1)
         self.empty = empty_label("暂无映射规则：未确认映射前，外部群名不会被当作实际企微群名使用")
         mt_lay.addWidget(self.empty)
-        layout.addWidget(mt_card, 1)
+        cl.addWidget(mt_card, 1)
 
         # ---- TP-API-001-R1：外部群标识映射（chat_id → 实际企微群名） ----
         ext_title = QLabel("外部群标识映射（chat_id / to_wxids → 本机企微实际群名称，TP-API-001-R1）")
         ext_title.setObjectName("PageSubtitle")
-        layout.addWidget(ext_title)
-        layout.addWidget(hint("真实平台任务的目标群标识（to_wxids 中的 chat_id）与本机企微群标识"
+        cl.addWidget(ext_title)
+        cl.addWidget(hint("真实平台任务的目标群标识（to_wxids 中的 chat_id）与本机企微群标识"
                               "不是同一体系，不能直接认定相同：只有在本区人工确认的映射才会生效，"
                               "没有映射时一律按未映射处理，绝不自动关联。外部群列表仅真实平台提供"
                               "（只读拉取），模拟平台无此接口、不伪造数据。"
@@ -143,7 +156,7 @@ class GroupPage(QWidget):
         self.ext_platform_combo.currentIndexChanged.connect(self._on_ext_platform_changed)
         ext_platform_row.addWidget(self.ext_platform_combo)
         ext_platform_row.addStretch(1)
-        layout.addLayout(ext_platform_row)
+        cl.addLayout(ext_platform_row)
         ext_bar = QHBoxLayout()
         self.ext_fetch_btn = QPushButton("刷新外部群列表（只读）")
         self.ext_fetch_btn.clicked.connect(self.fetch_external_groups)
@@ -155,11 +168,11 @@ class GroupPage(QWidget):
         ext_bar.addWidget(self.ext_fetch_btn)
         ext_bar.addWidget(self.ext_label_btn)
         ext_bar.addWidget(self.ext_cached_label, 1)
-        layout.addLayout(ext_bar)
+        cl.addLayout(ext_bar)
         self.ext_labels_label = QLabel()
         self.ext_labels_label.setObjectName("HintInfo")
         self.ext_labels_label.setWordWrap(True)
-        layout.addWidget(self.ext_labels_label)
+        cl.addWidget(self.ext_labels_label)
         ext_edit_bar = QHBoxLayout()
         self.ext_mapping_chat = QLineEdit()
         self.ext_mapping_chat.setPlaceholderText("外部群标识 chat_id（映射键，可从下表选中回填）")
@@ -174,7 +187,7 @@ class GroupPage(QWidget):
         ext_edit_bar.addWidget(self.ext_mapping_actual, 2)
         ext_edit_bar.addWidget(self.ext_add_btn)
         ext_edit_bar.addWidget(self.ext_del_btn)
-        layout.addLayout(ext_edit_bar)
+        cl.addLayout(ext_edit_bar)
         self.ext_table = QTableWidget(0, 7)
         self.ext_table.setHorizontalHeaderLabels(
             ["chat_id", "外部群名称", "群主", "人数", "标签", "映射状态", "映射结果（实际企微群名）"])
@@ -183,20 +196,22 @@ class GroupPage(QWidget):
         self.ext_table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.ext_table.itemSelectionChanged.connect(self._on_ext_selected)
         self.ext_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
-        layout.addWidget(self.ext_table, 1)
-        self.ext_empty = empty_label("尚未拉取外部群列表：切换到真实平台并保存配置后，点击“刷新外部群列表（只读）”")
-        layout.addWidget(self.ext_empty)
+        self.ext_table.setMinimumHeight(150)
+        cl.addWidget(self.ext_table, 1)
+        self.ext_empty = empty_label("尚未拉取外部群列表：切换到真实平台并保存配置后，点击「刷新外部群列表（只读）」")
+        cl.addWidget(self.ext_empty)
 
         lt = QLabel("配置变更操作记录（最近 50 条，新→旧；默认群名/启停/映射增删改均记录）")
         lt.setObjectName("PageSubtitle")
-        layout.addWidget(lt)
+        cl.addWidget(lt)
         self.log_table = QTableWidget(0, 5)
         self.log_table.setHorizontalHeaderLabels(["时间", "操作", "对象", "变更前", "变更后"])
         self.log_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.log_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
-        layout.addWidget(self.log_table, 1)
+        self.log_table.setMinimumHeight(120)
+        cl.addWidget(self.log_table, 1)
         self.log_empty = empty_label("暂无配置变更记录")
-        layout.addWidget(self.log_empty)
+        cl.addWidget(self.log_empty)
 
     # ---- 防重复点击：操作期间禁用全部动作按钮 ----
     def _action_buttons(self):
@@ -297,7 +312,7 @@ class GroupPage(QWidget):
             QMessageBox.information(
                 self, "外部群列表",
                 "外部群列表/群标签仅真实平台提供（只读）。\n"
-                "请先在“平台数据同步”页切换到真实平台并保存 API 地址与 API Key。\n"
+                "请先在「平台数据同步」页切换到真实平台并保存 API 地址与 API Key。\n"
                 "模拟平台无此接口，不伪造外部群数据。")
             return None
         from ...adapters.real_api_adapter import HnwbReadonlyClient
@@ -355,7 +370,7 @@ class GroupPage(QWidget):
             f"外部群数：{len(groups)}    已确认映射数：{len(mappings)}")
         self.ext_labels_label.setText(
             "群标签缓存：" + ("、".join(f"{one.get('name') or one.get('id')}" for one in labels)
-                              if labels else "尚未拉取（点击“刷新群标签（只读）”）"))
+                              if labels else "尚未拉取（点击「刷新群标签（只读）」）"))
         self.ext_table.setRowCount(len(groups))
         for i, one in enumerate(groups):
             cid = str(one.get("chat_id") or "")
