@@ -108,7 +108,13 @@ class TaskRepository:
             return cur.rowcount > 0
 
     def add_send_log(self, task_id: int, success: bool, detail: str, simulated: bool = True) -> int:
-        """写入发送日志（新增方法，供调度器使用，避免服务层直连数据库）。"""
+        """写入发送日志（供调度器使用，避免服务层直连数据库）。
+
+        TP-INT-001：detail 落库前统一 sanitize_text 脱敏（R3 §2 出口补全）——
+        失败详情可能回显服务端报文/键值，凭据与个人敏感信息不得进入日志表、
+        工作台事件流与导出文件。中文文案（全角冒号）不受键值正则影响。"""
+        from .security_utils import sanitize_text
+        detail = sanitize_text(detail)
         with self.db.transaction() as c:
             cur=c.execute("INSERT INTO send_logs(task_id,success,detail,simulated) VALUES(?,?,?,?)",
                           (task_id,int(success),detail,int(simulated)))
