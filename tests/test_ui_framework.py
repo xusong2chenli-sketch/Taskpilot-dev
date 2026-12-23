@@ -35,7 +35,7 @@ if PYSIDE_AVAILABLE:
     from taskpilot.services.node_service import NodeService
     from taskpilot.services.sync_service import MockTaskAdapter
     from taskpilot.ui.main_window import MainWindow, STATUS_LABELS
-    from taskpilot.ui.components.sidebar import NAV_STRUCTURE
+    from taskpilot.ui.components.sidebar import NAV_ITEMS
     from taskpilot.ui.components import status_badge
     from taskpilot.ui.pages.settings_page import (UI_SETTINGS_KEY, UI_SETTINGS_DEFAULT,
                                                   load_ui_settings, save_ui_settings)
@@ -93,11 +93,9 @@ class UiBase(unittest.TestCase):
 
 class NavigationTests(UiBase):
     def test_sidebar_structure_matches_spec(self):
-        """导航固定结构：工作台｜任务中心3页｜数据中心3页｜系统管理3页（§3）。"""
-        keys = [key for _, items in NAV_STRUCTURE for key, _, _ in items]
+        """导航扁平10项菜单（0.2.0 视觉重构，无分区标题）。"""
+        keys = [key for key, _, _ in NAV_ITEMS]
         self.assertEqual(keys, EXPECTED_KEYS)
-        sections = [s for s, _ in NAV_STRUCTURE]
-        self.assertEqual(sections, ["", "任务中心", "数据中心", "系统管理"])
         self.assertEqual(set(self.win.pages.keys()), set(EXPECTED_KEYS))
         self.assertEqual(set(self.win.sidebar.buttons.keys()), set(EXPECTED_KEYS))
 

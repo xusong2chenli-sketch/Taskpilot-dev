@@ -10,7 +10,7 @@
 # 侧栏深蓝渐变
 SIDEBAR_BG_TOP = "#133C8B"
 SIDEBAR_BG_BOTTOM = "#0A1E52"
-SIDEBAR_ACTIVE = "#2F52B6"       # 选中项高亮底
+SIDEBAR_ACTIVE = "#3B82F6"       # 选中项高亮底（参考图亮蓝）
 SIDEBAR_TEXT = "#C6D4F0"         # 导航文字
 SIDEBAR_TEXT_DIM = "#7E8CA8"     # 分区标题/次要
 SIDEBAR_ACCENT = "#5B8DEF"       # 选中高亮条
@@ -157,8 +157,7 @@ QLabel#SidebarVersion {{ color: {SIDEBAR_TEXT_DIM}; font-size: 10px; }}
 
 /* ---- 顶部状态栏（TP-UI-STD-002 §2：浅蓝底、分组） ---- */
 QWidget#TopBar {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 #E1E9FC, stop:1 #EAF0FE);
+    background: #FFFFFF;
     border-bottom: 1px solid {BORDER};
 }}
 QScrollArea#TopBarScroll {{ background: transparent; border: 0; }}
@@ -179,7 +178,7 @@ QLabel#TopBarChipOk {{ color: {SUCCESS}; font-size: 12px; padding: 4px 10px;
     background: {SUCCESS_BG}; border: 1px solid {SUCCESS}; border-radius: 4px; }}
 QLabel#TopBarChipErr {{ color: {DANGER}; font-size: 12px; padding: 4px 10px;
     background: {DANGER_BG}; border: 1px solid {DANGER}; border-radius: 4px; }}
-QLabel#TopBarTime {{ color: {TEXT_SECONDARY}; font-size: 12px; padding: 4px 6px; }}
+QLabel#TopBarTime {{ color: {TEXT_SECONDARY}; font-size: 13px; font-weight: 500; padding: 4px 6px; }}
 
 /* ---- 进度条（TP-UI-STD-002：粗圆角进度条） ---- */
 QProgressBar {{
@@ -271,10 +270,10 @@ QWidget#BottomBar {{
 QLabel#BottomBarStatus {{ color: {TEXT}; font-size: 12px; padding: 0 8px; }}
 
 /* ---- 统计卡片图标块 ---- */
-QWidget#StatIconBlue {{ background: {PRIMARY}; border-radius: 8px; }}
-QWidget#StatIconGreen {{ background: {SUCCESS}; border-radius: 8px; }}
-QWidget#StatIconRed {{ background: {DANGER}; border-radius: 8px; }}
-QWidget#StatIconOrange {{ background: {WARNING}; border-radius: 8px; }}
+QWidget#StatIconBlue {{ background: {PRIMARY}; border-radius: 20px; }}
+QWidget#StatIconGreen {{ background: {SUCCESS}; border-radius: 20px; }}
+QWidget#StatIconRed {{ background: {DANGER}; border-radius: 20px; }}
+QWidget#StatIconOrange {{ background: {WARNING}; border-radius: 20px; }}
 
 /* ---- 滚动条/分组框/菜单 ---- */
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
@@ -289,6 +288,27 @@ QStatusBar {{ background: {WORKSPACE}; border-top: 1px solid {BORDER}; color: {T
 QMenu {{ background: {WORKSPACE}; border: 1px solid {BORDER}; border-radius: 6px; }}
 QMenu::item {{ padding: 8px 28px; }}
 QMenu::item:selected {{ background: {PRIMARY_LIGHT}; color: {PRIMARY}; border-radius: 4px; }}
+
+/* ---- 大号进度条（工作台执行进度卡） ---- */
+QProgressBar#ProgressBigBar {{
+    background: {NEUTRAL_BG}; border: 1px solid {BORDER}; border-radius: 12px;
+    min-height: 28px; max-height: 32px; text-align: center; color: {TEXT}; font-size: 12px;
+}}
+QProgressBar#ProgressBigBar::chunk {{
+    background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+        stop:0 {PRIMARY}, stop:1 {SUCCESS});
+    border-radius: 11px;
+}}
+
+/* ---- 大号分数/百分比（工作台执行进度卡） ---- */
+QLabel#BigFraction {{ font-size: 30px; font-weight: bold; color: {TEXT}; }}
+QLabel#BigPercent {{ font-size: 18px; font-weight: bold; color: {PRIMARY}; }}
+
+/* ---- 图例圆点 ---- */
+QWidget#LegendDot {{ border-radius: 5px; min-width: 10px; min-height: 10px; max-width: 10px; max-height: 10px; }}
+
+/* ---- 系统状态项 ---- */
+QLabel#SystemItem {{ background: #F0F4FA; border-radius: 8px; padding: 10px; }}
 
 /* ---- 分页器 ---- */
 QPushButton[pagerBtn="true"] {{

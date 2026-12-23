@@ -263,26 +263,56 @@ class DashboardPage(QWidget):
         self.detail_title = QLabel("未选择任务")
         self.detail_title.setWordWrap(True)
         lay.addWidget(self.detail_title)
+        # 大号分数 + 百分比（参考图：居中 284 / 288  +  98.6%）
+        score_row = QHBoxLayout()
+        score_row.setAlignment(Qt.AlignCenter)
+        score_row.setSpacing(8)
+        self.progress_fraction = QLabel("0 / 0")
+        self.progress_fraction.setObjectName("BigFraction")
+        self.progress_fraction.setAlignment(Qt.AlignCenter)
+        score_row.addWidget(self.progress_fraction)
+        self.progress_percent = QLabel("0%")
+        self.progress_percent.setObjectName("BigPercent")
+        self.progress_percent.setAlignment(Qt.AlignCenter)
+        score_row.addWidget(self.progress_percent)
+        lay.addLayout(score_row)
+        # 粗进度条
         self.progress_bar = QProgressBar()
+        self.progress_bar.setObjectName("ProgressBigBar")
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.progress_bar.setFormat("%p%")
+        self.progress_bar.setFormat("")
+        self.progress_bar.setTextVisible(False)
         lay.addWidget(self.progress_bar)
-        self.progress_label = QLabel("完成 0 / 总量 0")
+        self.progress_label = QLabel("")
         self.progress_label.setObjectName("CardNote")
         self.progress_label.setWordWrap(True)
+        self.progress_label.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.progress_label)
-        counts = QHBoxLayout()
-        counts.setSpacing(6)
+        # 图例圆点行
+        legend = QHBoxLayout()
+        legend.setSpacing(12)
+        legend.setAlignment(Qt.AlignCenter)
         self.count_labels = {}
-        for key, text in (("success", "成功"), ("failed", "失败"), ("waiting", "待执行"),
-                          ("inflight", "执行中"), ("review", "需人工核验")):
+        _legend_items = [
+            ("success", "成功", theme.SUCCESS),
+            ("failed", "失败", theme.DANGER),
+            ("waiting", "待执行", theme.NEUTRAL),
+            ("inflight", "执行中", theme.PRIMARY),
+            ("review", "需核验", theme.WARNING),
+        ]
+        for key, text, color in _legend_items:
+            dot = QWidget()
+            dot.setObjectName("LegendDot")
+            dot.setStyleSheet(f"background: {color}; border-radius: 5px; "
+                              f"min-width: 10px; min-height: 10px; max-width: 10px; max-height: 10px;")
             lab = QLabel(f"{text} 0")
             lab.setObjectName("CardNote")
             self.count_labels[key] = lab
-            counts.addWidget(lab)
-        counts.addStretch(1)
-        lay.addLayout(counts)
+            legend.addWidget(dot)
+            legend.addWidget(lab)
+        legend.addStretch(1)
+        lay.addLayout(legend)
         self.review_hint = hint("该任务存在需人工核验的执行记录：发送结果不确定，请到「人工核验」页处理；"
                                 "不提供快捷重发，避免重复发送。", "warn")
         self.review_hint.setVisible(False)
@@ -353,26 +383,42 @@ class DashboardPage(QWidget):
         return frame
 
     def _build_system_card(self):
-        """TP-UI-STD-002：2×3 六宫格系统运行状态。"""
+        """TP-UI-STD-002：2×3 六宫格系统运行状态（参考图：带图标小卡片网格）。"""
         frame, lay = self._card_frame("系统运行状态（真实服务状态）")
         self._system_card = frame
         self.system_labels = {}
         grid = QGridLayout()
-        grid.setSpacing(8)
-        keys = ("node", "database", "sync", "scheduler", "sender", "license")
-        for idx, key in enumerate(keys):
+        grid.setSpacing(10)
+        _sys_items = [
+            ("node", "◉", "节点服务"),
+            ("database", "⛁", "数据库"),
+            ("sync", "⇅", "数据同步"),
+            ("scheduler", "◷", "任务调度"),
+            ("sender", "✈", "发送引擎"),
+            ("license", "✦", "软件授权"),
+        ]
+        for idx, (key, icon, label) in enumerate(_sys_items):
             row_i, col_i = divmod(idx, 3)
-            name = QLabel()
-            name.setMinimumWidth(72)
-            name.setObjectName("SystemName")
-            state = QLabel()
+            cell = QFrame()
+            cell.setObjectName("SystemItem")
+            cell.setStyleSheet(f"background: #F0F4FA; border-radius: 8px; padding: 10px;")
+            cl = QVBoxLayout(cell)
+            cl.setContentsMargins(10, 8, 10, 8)
+            cl.setSpacing(4)
+            icon_row = QHBoxLayout()
+            icon_row.setSpacing(6)
+            icon_lab = QLabel(icon)
+            icon_lab.setStyleSheet(f"color: {theme.PRIMARY}; font-size: 16px; background: transparent;")
+            name = QLabel(label)
+            name.setStyleSheet(f"color: {theme.TEXT}; font-size: 12px; font-weight: 500; background: transparent;")
+            icon_row.addWidget(icon_lab)
+            icon_row.addWidget(name, 1)
+            cl.addLayout(icon_row)
+            state = QLabel("检测中...")
             state.setWordWrap(True)
-            state.setObjectName("SystemState")
-            cell = QHBoxLayout()
-            cell.setSpacing(6)
-            cell.addWidget(name)
-            cell.addWidget(state, 1)
-            grid.addLayout(cell, row_i, col_i)
+            state.setStyleSheet(f"color: {theme.SUCCESS}; font-size: 12px; font-weight: 500; background: transparent;")
+            cl.addWidget(state)
+            grid.addWidget(cell, row_i, col_i)
             self.system_labels[key] = (name, state)
         self._system_grid = grid
         lay.addLayout(grid)
@@ -382,33 +428,40 @@ class DashboardPage(QWidget):
         frame = QFrame()
         frame.setObjectName("Card")
         bar = QHBoxLayout(frame)
-        bar.setContentsMargins(12, 8, 12, 8)
-        bar.setSpacing(8)
-        self.control_node_label = QLabel("节点：未配置")
+        bar.setContentsMargins(18, 10, 18, 10)
+        bar.setSpacing(10)
+        # 左侧节点状态（绿色圆点前缀）
+        self.control_node_label = QLabel("● 节点：未配置")
         self.control_node_label.setObjectName("CardNote")
+        self.control_node_label.setStyleSheet(f"color: {theme.SUCCESS}; font-size: 13px; font-weight: 500;")
         self.control_node_label.setWordWrap(True)
         bar.addWidget(self.control_node_label, 1)
+        # 居中按钮组（参考图：暂停蓝/停止红/同步绿/收起灰）
         center = QHBoxLayout()
-        center.setSpacing(8)
-        self.sync_btn = QPushButton("立即同步")
-        self.sync_btn.clicked.connect(self._on_manual_sync)
+        center.setSpacing(10)
         self.pause_btn = QPushButton("暂停任务")
-        self.pause_btn.setProperty("btnKind", "secondary")
         self.pause_btn.clicked.connect(lambda: self._task_control("pause"))
-        self.resume_btn = QPushButton("继续任务")
-        self.resume_btn.setProperty("btnKind", "secondary")
-        self.resume_btn.clicked.connect(lambda: self._task_control("resume"))
         self.stop_btn = QPushButton("停止任务")
         self.stop_btn.setProperty("btnKind", "danger")
         self.stop_btn.clicked.connect(lambda: self._task_control("stop"))
+        self.sync_btn = QPushButton("立即同步")
+        self.sync_btn.setProperty("btnKind", "success")
+        self.sync_btn.clicked.connect(self._on_manual_sync)
+        self.resume_btn = QPushButton("继续任务")
+        self.resume_btn.setProperty("btnKind", "secondary")
+        self.resume_btn.clicked.connect(lambda: self._task_control("resume"))
         self.stop_all_btn = QPushButton("停止全部任务")
         self.stop_all_btn.setProperty("btnKind", "danger")
         self.stop_all_btn.clicked.connect(self._on_stop_all)
-        for btn in (self.sync_btn, self.pause_btn, self.resume_btn, self.stop_btn, self.stop_all_btn):
+        for btn in (self.pause_btn, self.stop_btn, self.sync_btn, self.resume_btn, self.stop_all_btn):
+            btn.setMinimumHeight(38)
+            btn.setCursor(Qt.PointingHandCursor)
             center.addWidget(btn)
         bar.addLayout(center, 2)
         self.collapse_btn = QPushButton("收起详情面板")
         self.collapse_btn.setProperty("btnKind", "secondary")
+        self.collapse_btn.setMinimumHeight(38)
+        self.collapse_btn.setCursor(Qt.PointingHandCursor)
         self.collapse_btn.clicked.connect(self._toggle_detail_panel)
         bar.addWidget(self.collapse_btn, 0, Qt.AlignRight)
         return frame
@@ -504,8 +557,10 @@ class DashboardPage(QWidget):
     def _show_detail(self, detail):
         if detail is None:
             self.detail_title.setText("未选择任务")
+            self.progress_fraction.setText("0 / 0")
+            self.progress_percent.setText("0%")
             self.progress_bar.setValue(0)
-            self.progress_label.setText("完成 0 / 总量 0")
+            self.progress_label.setText("")
             for lab in self.count_labels.values():
                 lab.setText(lab.text().split(" ")[0] + " 0")
             self.review_hint.setVisible(False)
@@ -520,14 +575,22 @@ class DashboardPage(QWidget):
         self.detail_title.setText(
             f"{name}\n来源：{platform} · 任务ID {task['id']} · 外部ID {task.get('external_task_id') or '-'} · "
             f"节点 {task.get('wxid') or '-'}\n计划时间：{task.get('scheduled_at') or '-'} · 状态：{status_label(task['status'])}")
-        self.progress_bar.setValue(int(prog["percent"]))
-        self.progress_label.setText(f"完成 {prog['done']} / 总量 {prog['total']}（{prog['percent']}%）\n{prog['note']}")
+        # 大号分数 + 百分比
+        self.progress_fraction.setText(f"{prog['done']} / {prog['total']}")
+        pct = prog["percent"]
+        pct_display = f"{pct:.1f}%" if prog["total"] else "0%"
+        self.progress_percent.setText(pct_display)
+        self.progress_bar.setValue(int(pct))
+        self.progress_label.setText(prog.get("note", ""))
+        # 图例数值
         s = summary or {"success": 0, "failed": 0, "needs_review": 0, "inflight": 0}
         waiting = 1 if task["status"] in ("pending", "retry_wait") else 0
+        _legend_names = {"success": "成功", "failed": "失败", "waiting": "待执行",
+                         "inflight": "执行中", "review": "需核验"}
         for key, value in (("success", s["success"]), ("failed", s["failed"]),
                            ("waiting", waiting), ("inflight", s["inflight"]),
                            ("review", s["needs_review"])):
-            self.count_labels[key].setText(f"{self.count_labels[key].text().split(' ')[0]} {value}")
+            self.count_labels[key].setText(f"{_legend_names[key]} {value}")
         self.review_hint.setVisible(task["status"] == "needs_review" or s["needs_review"] > 0)
         self._ledger_entries = ledger
         self._fill_ledger(ledger)
@@ -620,9 +683,11 @@ class DashboardPage(QWidget):
     def _refresh_control_bar(self):
         node = self.win.node_service.get_node()
         if node["state"] == "configured" and node.get("wxid"):
-            self.control_node_label.setText(f"节点：{node['wxid']}（单机单节点） · 模拟模式：真实企微发送未接入")
+            self.control_node_label.setText(f"● 节点：{node['wxid']}（单机单节点） · 模拟模式：真实企微发送未接入")
+            self.control_node_label.setStyleSheet(f"color: {theme.SUCCESS}; font-size: 13px; font-weight: 500;")
         else:
-            self.control_node_label.setText("节点：未配置/待确认（配置前不执行任务） · 模拟模式")
+            self.control_node_label.setText("● 节点：未配置/待确认（配置前不执行任务） · 模拟模式")
+            self.control_node_label.setStyleSheet(f"color: {theme.WARNING}; font-size: 13px; font-weight: 500;")
         busy = getattr(self.win, "_manual_sync_pending", False)
         self.sync_btn.setEnabled(not busy)
         self.sync_btn.setToolTip("调用真实同步服务：按两平台配置分别同步；未配置平台自动跳过。"

@@ -159,7 +159,7 @@ class DetailLedgerTests(WorkbenchUiBase):
         self.assertIn("账簿任务", self.page.detail_title.text())
         self.assertIn("API-LED", self.page.detail_title.text())
         self.assertEqual(self.page.progress_bar.value(), 100)
-        self.assertIn("完成 2 / 总量 2", self.page.progress_label.text())
+        self.assertEqual(self.page.progress_fraction.text(), "2 / 2")
         self.assertIn("成功 1", self.page.count_labels["success"].text())
         self.assertIn("失败 1", self.page.count_labels["failed"].text())
         self.assertEqual(self.page.ledger_table.rowCount(), 2)
@@ -176,7 +176,7 @@ class DetailLedgerTests(WorkbenchUiBase):
         self.assertFalse(self.page.review_hint.isHidden())
         self.assertIn("需人工核验", self.page.review_hint.text())
         self.assertEqual(self.page.ledger_table.item(0, 4).text(), "需人工核验，勿直接重发")
-        self.assertIn("需人工核验 1", self.page.count_labels["review"].text())
+        self.assertIn("需核验 1", self.page.count_labels["review"].text())
 
     def test_ledger_double_click_opens_entry_dialog(self):
         """§6-5 条目查看：双击账簿行打开完整内容对话框（桩替换防模态阻塞）。"""

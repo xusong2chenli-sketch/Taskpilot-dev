@@ -37,19 +37,6 @@ class TopBar(QWidget):
         layout = QHBoxLayout(content)
         layout.setContentsMargins(18, 8, 18, 8)
         layout.setSpacing(10)
-        # 品牌区
-        title = QLabel("✈  TaskPilot")
-        title.setObjectName("TopBarTitle")
-        layout.addWidget(title)
-        subtitle = QLabel("企业微信智能任务发送系统")
-        subtitle.setObjectName("TopBarSubtitle")
-        layout.addWidget(subtitle)
-        # 分隔线
-        sep1 = QFrame()
-        sep1.setFixedWidth(1)
-        sep1.setStyleSheet(f"background: #C6D4F0;")
-        sep1.setFixedHeight(28)
-        layout.addWidget(sep1)
         # 节点状态
         self.node_chip = QLabel("节点：未配置")
         self.node_chip.setObjectName("TopBarChipWarn")
@@ -66,27 +53,28 @@ class TopBar(QWidget):
         self.mode_chip.setObjectName("TopBarChipMode")
         self.mode_chip.setToolTip("真实企业微信发送尚未接入：当前所有发送均为模拟结果，不代表真实发送成功。")
         layout.addWidget(self.mode_chip)
-        # 企微登录（未接入）
+        # 以下芯片保留属性名（兼容测试），视觉上隐藏不占位
         self.wecom_chip = QLabel("企微：未接入")
         self.wecom_chip.setToolTip("企业微信登录状态真实检测尚未实现，待后续版本接入；当前不展示真实登录态。")
         self.wecom_chip.setObjectName("TopBarChipWarn")
+        self.wecom_chip.setVisible(False)
         layout.addWidget(self.wecom_chip)
-        # 授权（未接入）
         self.license_chip = QLabel("授权：未接入")
         self.license_chip.setToolTip("正式授权服务尚未接入，本版本不校验授权；不展示虚假授权状态。")
         self.license_chip.setObjectName("TopBarChipWarn")
+        self.license_chip.setVisible(False)
         layout.addWidget(self.license_chip)
-        # 同步状态（保留旧属性名）
         self.sync_chip = QLabel("同步：尚未同步")
         self.sync_chip.setObjectName("TopBarChip")
+        self.sync_chip.setVisible(False)
         layout.addWidget(self.sync_chip)
-        # 系统状态（保留旧属性名）
         self.system_chip = QLabel("运行中（模拟发送）")
         self.system_chip.setObjectName("TopBarChip")
+        self.system_chip.setVisible(False)
         layout.addWidget(self.system_chip)
-        # 版本号
         self.version_chip = QLabel(f"v{APP_VERSION}")
         self.version_chip.setObjectName("TopBarChip")
+        self.version_chip.setVisible(False)
         layout.addWidget(self.version_chip)
         # 弹性空间
         layout.addStretch(1)

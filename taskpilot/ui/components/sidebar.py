@@ -1,7 +1,7 @@
 """统一左侧导航组件（TP-UI-STD-002 §3，0.2.0 视觉重构）。
 
-固定菜单结构：工作台｜任务中心（任务管理/发送计划/群配置管理）｜
-数据中心（平台数据同步/发送记录/人工核验）｜系统管理（节点设置/软件授权/系统设置）。
+扁平8项菜单（无分区标题，对齐参考图）：工作台/任务管理/发送计划/群配置管理/
+平台数据同步/发送记录/人工核验/节点设置/软件授权/系统设置。
 底部独立授权状态卡+版本号。
 后续新增功能必须沿用本结构，不允许各模块自行设计窗口风格。
 """
@@ -10,17 +10,17 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton,
 from PySide6.QtCore import Signal, Qt
 
 # (分区标题, [(页面key, 图标, 菜单文字)])
-NAV_STRUCTURE = [
-    ("", [("dashboard", "⌂", "工作台")]),
-    ("任务中心", [("tasks", "☰", "任务管理"),
-                  ("schedule", "◷", "发送计划"),
-                  ("groups", "⊞", "群配置管理")]),
-    ("数据中心", [("sync", "⇅", "平台数据同步"),
-                  ("history", "≣", "发送记录"),
-                  ("review", "✓", "人工核验")]),
-    ("系统管理", [("node", "◉", "节点设置"),
-                  ("license", "✦", "软件授权"),
-                  ("settings", "⚙", "系统设置")]),
+NAV_ITEMS = [
+    ("dashboard", "⌂", "工作台"),
+    ("tasks", "☰", "任务管理"),
+    ("schedule", "◷", "发送计划"),
+    ("groups", "⊞", "群配置管理"),
+    ("sync", "⇅", "平台数据同步"),
+    ("history", "≣", "发送记录"),
+    ("review", "✓", "人工核验"),
+    ("node", "◉", "节点设置"),
+    ("license", "✦", "软件授权"),
+    ("settings", "⚙", "系统设置"),
 ]
 
 
@@ -45,21 +45,16 @@ class Sidebar(QWidget):
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self.buttons = {}
-        for section, items in NAV_STRUCTURE:
-            if section:
-                lab = QLabel(section)
-                lab.setObjectName("NavSection")
-                layout.addWidget(lab)
-            for key, icon, text in items:
-                btn = QPushButton(f"  {icon}   {text}")
-                btn.setProperty("navItem", True)
-                btn.setCheckable(True)
-                btn.setCursor(Qt.PointingHandCursor)
-                btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-                self._group.addButton(btn)
-                self.buttons[key] = btn
-                layout.addWidget(btn)
-                btn.clicked.connect(lambda checked=False, k=key: self.page_selected.emit(k))
+        for key, icon, text in NAV_ITEMS:
+            btn = QPushButton(f"  {icon}   {text}")
+            btn.setProperty("navItem", True)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self._group.addButton(btn)
+            self.buttons[key] = btn
+            layout.addWidget(btn)
+            btn.clicked.connect(lambda checked=False, k=key: self.page_selected.emit(k))
         # 弹性空间
         layout.addStretch(1)
         # 底部授权状态卡（独立区域，不影响导航）
