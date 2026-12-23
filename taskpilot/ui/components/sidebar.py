@@ -10,18 +10,18 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton,
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtGui import QPainter, QColor
 
-# (分区标题, [(页面key, 图标, 菜单文字)])
+# (页面key, 图标, 菜单文字)
 NAV_ITEMS = [
-    ("dashboard", "⌂", "工作台"),
-    ("tasks", "☰", "任务管理"),
-    ("schedule", "◷", "发送计划"),
-    ("groups", "⊞", "群配置管理"),
-    ("sync", "⇅", "平台数据同步"),
-    ("history", "≣", "发送记录"),
-    ("review", "✓", "人工核验"),
-    ("node", "◉", "节点设置"),
-    ("license", "✦", "软件授权"),
-    ("settings", "⚙", "系统设置"),
+    ("dashboard", "📊", "工作台"),
+    ("tasks",     "📋", "任务管理"),
+    ("schedule",  "📅", "发送计划"),
+    ("groups",    "👥", "群配置管理"),
+    ("sync",      "🔄", "平台数据同步"),
+    ("history",   "📝", "发送记录"),
+    ("review",    "✅", "人工核验"),
+    ("node",      "🖥️", "节点设置"),
+    ("license",   "🔑", "软件授权"),
+    ("settings",  "⚙️", "系统设置"),
 ]
 
 
@@ -36,11 +36,21 @@ class Sidebar(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         # 品牌
-        brand = QLabel("✈  TaskPilot")
-        brand.setObjectName("SidebarBrand")
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(20, 24, 20, 6)
+        brand_row.setSpacing(8)
+        brand_icon = QLabel("✈️")
+        brand_icon.setStyleSheet("font-size: 24px; background: transparent; color: #FFFFFF;")
+        brand_text = QLabel("TaskPilot")
+        brand_text.setObjectName("SidebarBrand")
+        brand_text.setStyleSheet("font-size: 18px; font-weight: 800; color: #FFFFFF; background: transparent; letter-spacing: 2px; padding: 0;")
+        brand_row.addWidget(brand_icon)
+        brand_row.addWidget(brand_text)
+        brand_row.addStretch(1)
+        layout.addLayout(brand_row)
         slogan = QLabel("企业微信智能任务发送系统")
         slogan.setObjectName("SidebarSlogan")
-        layout.addWidget(brand)
+        slogan.setStyleSheet("padding: 0 20px 18px 20px;")
         layout.addWidget(slogan)
         # 导航按钮
         self._group = QButtonGroup(self)
@@ -58,7 +68,7 @@ class Sidebar(QWidget):
             btn_layout.setSpacing(8)
             icon_label = QLabel(icon)
             icon_label.setProperty("navIcon", True)
-            icon_label.setStyleSheet("font-size: 18px; color: #FFFFFF;")
+            icon_label.setStyleSheet("color: #FFFFFF;")
             text_label = QLabel(text)
             text_label.setProperty("navText", True)
             btn_layout.addWidget(icon_label)
