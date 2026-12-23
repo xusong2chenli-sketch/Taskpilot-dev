@@ -4,11 +4,10 @@
 企微登录状态（真实检测未实现，固定标注「未接入」，不得伪装真实登录态）。
 所有状态从 MainWindow 持有的真实服务读取。
 """
-from datetime import datetime
-
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QLabel, QPushButton, QScrollArea
 from PySide6.QtCore import Signal, Qt, QTimer
 from ...config import APP_VERSION
+from ...time_utils import business_now
 
 
 class TopBar(QWidget):
@@ -86,7 +85,8 @@ class TopBar(QWidget):
         self._clock.start()
 
     def _tick_time(self):
-        self.time_label.setText(datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        # TP-INT-001 P1：时钟统一展示北京时间（业务时区），不随系统时区漂移
+        self.time_label.setText(business_now().strftime("%Y-%m-%d %H:%M:%S") + "（北京时间）")
 
     def refresh_platforms(self, states: dict) -> None:
         """TP-UI-003：双平台独立状态（WorkbenchService.get_platform_states 真实口径）。

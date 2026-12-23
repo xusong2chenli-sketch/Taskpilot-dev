@@ -10,7 +10,6 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -22,8 +21,11 @@ from taskpilot.services.api_config_service import (
     ApiConfigService, PLATFORM_HNWB, PLATFORM_SXJOB,
     STATE_CONNECTED_VERIFIED, STATE_REAL_CONFIGURED, STATE_UNCONFIGURED)
 from taskpilot.services.workbench_service import WorkbenchService
+from taskpilot.time_utils import business_now
 
-TODAY = datetime.now().strftime("%Y-%m-%d")
+# TP-INT-001 夹具适配（非放宽断言）：夹具"今日"须与统计实现同口径（Asia/Shanghai），
+# 否则系统时区非北京时（如 UTC 凌晨）夹具日期与业务日期错日导致假失败。
+TODAY = business_now().strftime("%Y-%m-%d")
 
 
 def make_task(ext=None, status="pending", scheduled=None, title="演示任务",

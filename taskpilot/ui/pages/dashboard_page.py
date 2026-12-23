@@ -8,8 +8,6 @@
 数据全部来自 WorkbenchService/既有 Service 真实查询；空数据显示 0/空状态；
 模拟发送明确标注；needs_review 突出「需人工核验」，不提供快捷重发。
 """
-from datetime import datetime
-
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame,
                                QTableWidget, QHeaderView, QTableWidgetItem, QLineEdit,
                                QComboBox, QPushButton, QCheckBox, QProgressBar,
@@ -18,6 +16,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame
 from PySide6.QtCore import Signal, Qt
 
 from ...models import task_display_name
+from ...time_utils import business_now
 from ...repository import platform_of_external_id
 from ..components.status_card import StatusCard
 from ..components.status_badge import status_label, STATUS_LABELS
@@ -404,7 +403,7 @@ class DashboardPage(QWidget):
         self.card_waiting.set_value(stats["today_waiting"], color=theme.WARNING)
         self.extra_stats.setText(
             f"全库任务 {stats['all_total']} · 执行中 {stats['running_total']} · "
-            f"待人工核验 {stats['review_total']}（统计时间：今日 {datetime.now().strftime('%Y-%m-%d')}，本地时间）")
+            f"待人工核验 {stats['review_total']}（统计时间：今日 {business_now().strftime('%Y-%m-%d')}，北京时间）")
         self.refresh_tasks()
         self.refresh_logs()
         self._refresh_system()
@@ -472,6 +471,9 @@ class DashboardPage(QWidget):
             self._show_detail(self.win.workbench.get_task_detail(tid))
         except Exception as exc:
             report_error(self, "任务详情加载失败", exc)
+        # TP-INT-001：选中任务后即时按新任务状态重算控制栏按钮（暂停/继续/停止），
+        # 否则按钮启用集停留在上一次刷新时的任务状态（待核验任务可能误显可用按钮）。
+        self._refresh_control_bar()
 
     def _show_detail(self, detail):
         if detail is None:

@@ -35,7 +35,8 @@
 import json
 import logging
 import sqlite3
-from datetime import datetime
+
+from .time_utils import business_now_str
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,9 @@ NODE_CHANGE_LOG_KEY = "node_change_log"
 NODE_CHANGE_LOCK_KEY = "node_change_lock"
 
 def _now_str() -> str:
-    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    # TP-INT-001 P1：节点配置/变更日志时间戳与 node_service 同口径（Asia/Shanghai），
+    # 存储仍为 naive "%Y-%m-%dT%H:%M:%S"（语义＝北京墙上时间），schema 不变。
+    return business_now_str()
 
 def seed_node_config(conn: sqlite3.Connection, state: str, wxid: str = "",
                      operation: str = "初始化", detail: str = "") -> None:

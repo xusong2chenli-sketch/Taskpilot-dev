@@ -13,7 +13,6 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,8 +34,11 @@ if PYSIDE_AVAILABLE:
     from taskpilot.services.node_service import NodeService
     from taskpilot.ui.main_window import MainWindow
     from taskpilot.ui.pages import dashboard_page as dp
+    from taskpilot.time_utils import business_now
 
-TODAY = datetime.now().strftime("%Y-%m-%d")
+# TP-INT-001 夹具适配（非放宽断言）：夹具"今日"须与统计实现同口径（Asia/Shanghai），
+# 否则系统时区非北京时（如 UTC 凌晨）夹具日期与业务日期错日导致假失败。
+TODAY = business_now().strftime("%Y-%m-%d")
 PAST = "2020-01-01T00:00:00"
 FUTURE = "2099-01-01T09:00:00"
 

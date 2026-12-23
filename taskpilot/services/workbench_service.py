@@ -22,9 +22,8 @@ SQLite 真实查询/既有配置服务；空数据显示 0/空状态，不虚构
 底部控制栏按任务书 §3.6 由 MainWindow 调既有真实服务（自动同步开关/
 任务状态服务），未实现的操作禁用并说明原因。
 """
-from datetime import datetime
-
 from ..repository import TaskRepository
+from ..time_utils import business_now
 from .api_config_service import (ApiConfigService, PLATFORM_HNWB, PLATFORM_SXJOB,
                                  PLATFORM_LABELS, MODE_REAL,
                                  STATE_UNCONFIGURED, STATE_MOCK_ONLY,
@@ -54,7 +53,8 @@ class WorkbenchService:
     # ---- 统计卡片 ----
 
     def get_stats(self) -> dict:
-        today = datetime.now().strftime("%Y-%m-%d")
+        # TP-INT-001 P1：今日统计固定 Asia/Shanghai 业务日期，不随系统时区漂移
+        today = business_now().strftime("%Y-%m-%d")
         return self.repo.workbench_stats(today)
 
     # ---- 任务列表 / 详情 ----
@@ -116,7 +116,7 @@ class WorkbenchService:
         node = self.node.get_node()
         node_ok = self.node.is_active()
         try:
-            self.repo.workbench_stats(datetime.now().strftime("%Y-%m-%d"))
+            self.repo.workbench_stats(business_now().strftime("%Y-%m-%d"))
             db_ok, db_note = True, "读写正常"
         except Exception as e:
             db_ok, db_note = False, f"访问异常：{type(e).__name__}"
