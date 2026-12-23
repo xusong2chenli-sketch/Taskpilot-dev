@@ -1,4 +1,4 @@
-"""任务调度器（0.1.5 发送安全版）。
+"""任务调度器（0.1.5 发送安全版 + TP-ENG-001-R1 扩展）。
 
 状态流转（详见 docs/数据库迁移与状态机说明.md）：
     pending ──原子认领+发送授权──▶ sending ──成功──▶ simulated（终态）
@@ -7,6 +7,8 @@
     sending ──认领超时（崩溃遗留，结果不确定）──▶ needs_review（等人工核验）
     needs_review ──人工确认已发送──▶ simulated（终态，不重发）
     needs_review ──人工确认未发送──▶ pending（重新入队）
+    sending ──wxid/账号校验拦截──▶ intercepted（终态，TP-ENG-001-R1 新增）
+    pending/retry_wait ──用户取消──▶ cancelled（终态，TP-ENG-001-R1 新增）
 
 一致性保证（0.1.5）：
 - 认领为单条条件 UPDATE（SQLite 写锁串行化），多实例/多线程只有一个认领成功；
@@ -66,6 +68,9 @@ class TaskScheduler:
         # 0.1.5：统一发送授权（节点快照+版本+租约+幂等执行记录）
         self.auth = SendAuthorizationService(repo.db)
         self._running = False  # 防重入守卫：同一实例上一轮未结束时跳过本轮
+        self._paused = False   # TP-ENG-001-R1：调度暂停/恢复控制
+        self.last_run_at = None   # TP-ENG-001-R1：最近一次调度执行时间
+        self.last_error = None    # TP-ENG-001-R1：最近一次调度错误
 
     # ---- 崩溃恢复：认领超时的 sending 任务 ----
     def recover_stale(self, now_dt: datetime) -> int:
@@ -103,13 +108,33 @@ class TaskScheduler:
                 logger.warning("任务 %s 认领超时，转 needs_review 等待人工核验（不自动重发）", task["id"])
         return recovered
 
+    # ---- TP-ENG-001-R1：调度控制接口 ----
+
+    def pause(self) -> None:
+        """暂停调度，不再扫描新任务。已在执行的任务继续完成。"""
+        self._paused = True
+        logger.info("调度器已暂停")
+
+    def resume(self) -> None:
+        """恢复调度。"""
+        self._paused = False
+        logger.info("调度器已恢复")
+
+    def is_paused(self) -> bool:
+        """查询暂停状态。"""
+        return self._paused
+
     def run_due(self, now=None):
         if self._running:
             logger.warning("调度跳过：上一轮 run_due 尚未结束")
             return []
+        if self._paused:
+            logger.info("调度跳过：调度器已暂停")
+            return []
         self._running = True
         try:
             now_str = now.strftime(SCHEDULED_AT_FORMAT) if isinstance(now, datetime) else (now or local_now_str())
+            self.last_run_at = now_str
             now_dt = datetime.strptime(now_str, SCHEDULED_AT_FORMAT)
 
             # ⓪ 0.1.4 单机单节点入口门控：未配置/待确认节点时禁止一切执行
@@ -144,11 +169,12 @@ class TaskScheduler:
                 if ok:
                     ok, reason, _account = self.accounts.match_for_task(row["wxid"])
                 if not ok:
-                    self.repo.finalize_task(task_id, token, "failed", success=False,
+                    self.repo.finalize_task(task_id, token, "intercepted", success=False,
                                             detail=reason, attempt=attempt, last_error=reason)
-                    logger.error("任务 %s 账号匹配失败：%s", task_id, reason)
+                    self.last_error = f"任务 {task_id} 拦截：{reason}"
+                    logger.error("任务 %s 账号匹配失败（已拦截）：%s", task_id, reason)
                     outcomes.append({"task_id": task_id, "success": False, "detail": reason,
-                                     "simulated": True, "status": "failed"})
+                                     "simulated": True, "status": "intercepted"})
                     continue
 
                 # ⑤ 0.1.5 统一发送授权：单事务内检查节点修改锁+节点快照/版本+
@@ -167,6 +193,7 @@ class TaskScheduler:
                         continue
                     self.repo.finalize_task(task_id, token, "failed", success=False,
                                             detail=reason, attempt=attempt, last_error=reason)
+                    self.last_error = f"任务 {task_id} 授权被拒：{reason}"
                     logger.error("任务 %s 发送授权被拒绝：%s", task_id, reason)
                     outcomes.append({"task_id": task_id, "success": False, "detail": reason,
                                      "simulated": True, "status": "failed"})
@@ -184,6 +211,7 @@ class TaskScheduler:
                 except Exception as exc:  # noqa: BLE001 —— 发送器异常必须兜底释放授权
                     stop_hb.set()
                     reason = f"发送器异常，实际发送结果不确定：{exc}；已转人工核验"
+                    self.last_error = f"任务 {task_id} 发送异常：{exc}"
                     logger.exception("任务 %s 发送异常，转人工核验", task_id)
                     self.repo.finalize_task(task_id, token, "needs_review", success=False,
                                             detail=reason, attempt=grant["attempt"], last_error=reason,
@@ -214,7 +242,10 @@ class TaskScheduler:
                                                     execution_status=status,
                                                     lease_id=grant["lease_id"],
                                                     fence_token=grant["fence_token"])
+                if status == "failed":
+                    self.last_error = f"任务 {task_id} 发送失败：{result.detail}"
                 if not finalized:
+                    self.last_error = f"任务 {task_id} 终态写入失败（已被接管）"
                     # 已被恢复扫描/节点修改接管：兜底释放在途记录（令牌条件更新，
                     # 不覆盖新状态、不误释新执行者租约）
                     self.auth.release_abandoned(grant["execution_id"], grant["lease_id"],

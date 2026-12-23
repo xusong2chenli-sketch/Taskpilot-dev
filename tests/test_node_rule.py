@@ -511,14 +511,14 @@ class SchedulerGuard(NodeBase):
         self.assertEqual(len(self.sender.calls), 1)
 
     def test_T10_mismatch_no_send(self):
-        """T10 不匹配任务：不调用 sender.send，failed 终态记明确原因，不循环。"""
+        """T10 不匹配任务：不调用 sender.send，intercepted 终态记明确原因，不循环。"""
         self.configure("wxid_001")
         tid = self._seed("wxid_002")
         outcomes = self.sched.run_due()
         self.assertEqual(len(self.sender.calls), 0)
-        self.assertEqual(outcomes[0]["status"], "failed")
+        self.assertEqual(outcomes[0]["status"], "intercepted")
         row = self.repo.get(tid)
-        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["status"], "intercepted")
         self.assertIn("不一致", row["last_error"])
         # 30 天后再扫描：零执行（不无限循环）
         later = datetime.now() + timedelta(days=30)
@@ -532,7 +532,7 @@ class SchedulerGuard(NodeBase):
             tid = self._seed(bad)
             outcomes = self.sched.run_due()
             self.assertEqual(len(self.sender.calls), 0)
-            self.assertEqual(self.repo.get(tid)["status"], "failed")
+            self.assertEqual(self.repo.get(tid)["status"], "intercepted")
             self.assertIn("为空", self.repo.get(tid)["last_error"])
 
     def test_T12_unconfigured_scheduler_gate(self):
@@ -564,7 +564,7 @@ class SchedulerGuard(NodeBase):
         self.repo.claim_task = claim_then_change
         outcomes = self.sched.run_due()
         self.assertEqual(len(self.sender.calls), 0)
-        self.assertEqual(outcomes[0]["status"], "failed")
+        self.assertEqual(outcomes[0]["status"], "intercepted")
         self.assertIn("不一致", self.repo.get(tid)["last_error"])
 
 

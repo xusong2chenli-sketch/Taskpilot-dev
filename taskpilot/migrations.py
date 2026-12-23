@@ -40,7 +40,7 @@ from .time_utils import business_now_str
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # 节点配置存储约定（0.1.4）：app_settings 单键 JSON，一次 UPSERT 原子写入，
 # 避免多键分写造成崩溃后半配置态。state: unconfigured/configured/pending_confirm。
@@ -325,9 +325,17 @@ def _migrate_5_to_6(conn: sqlite3.Connection) -> None:
     _seed_setting_if_absent(conn, API_TASK_GROUP_CONFIG_KEY, API_TASK_GROUP_CONFIG_DEFAULT)
     logger.info("迁移 v5→v6 完成：外部任务快照/状态日志表、tasks 外部字段、API 与任务群配置默认键（既有数据保留）")
 
+def _migrate_6_to_7(conn: sqlite3.Connection) -> None:
+    """v6→v7（TP-ENG-001-R1）：调度引擎状态扩展。
+
+    无 DDL 变更（任务状态为文本字段，直接扩展枚举值 cancelled/intercepted）。
+    仅升级版本号，既有数据保留。
+    """
+    logger.info("迁移 v6→v7 完成：调度引擎状态扩展（cancelled/intercepted，无 DDL 变更，既有数据保留）")
+
 # 迁移登记处：{目标版本: 迁移函数(conn)}
 _MIGRATIONS: dict = {2: _migrate_1_to_2, 3: _migrate_2_to_3, 4: _migrate_3_to_4,
-                     5: _migrate_4_to_5, 6: _migrate_5_to_6}
+                     5: _migrate_4_to_5, 6: _migrate_5_to_6, 7: _migrate_6_to_7}
 
 def apply_migrations(conn: sqlite3.Connection, schema_sql: str) -> int:
     """在已连接数据库上执行版本识别与迁移，返回最终 user_version。

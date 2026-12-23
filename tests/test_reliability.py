@@ -347,12 +347,12 @@ class AccountTests(BaseCase):
         sender = FlakySender(fail_times=0)
         tid = self.make_task(wxid="wx_none")
         outcomes = TaskScheduler(self.repo, sender=sender).run_due(now=NOW)
-        self.assertEqual(outcomes[0]["status"], "failed")
+        self.assertEqual(outcomes[0]["status"], "intercepted")
         # 0.1.4 措辞适配（豁免记录）：节点精确匹配校验先于账号档案匹配，
         # 非节点 wxid 的拒绝原因为"不一致"（原断言为"未注册"）。
         self.assertIn("不一致", outcomes[0]["detail"])
         self.assertEqual(sender.calls, 0)  # 未发送，绝不静默错配
-        self.assertEqual(self.repo.get(tid)["status"], "failed")
+        self.assertEqual(self.repo.get(tid)["status"], "intercepted")
 
     def test_scheduler_disabled_account_fails_no_send(self):
         self.settings.set_max_retries(3)  # 停用错误也不可重试
@@ -364,7 +364,7 @@ class AccountTests(BaseCase):
         sender = FlakySender(fail_times=0)
         tid = self.make_task(wxid="wx_a")
         outcomes = TaskScheduler(self.repo, sender=sender).run_due(now=NOW)
-        self.assertEqual(outcomes[0]["status"], "failed")
+        self.assertEqual(outcomes[0]["status"], "intercepted")
         self.assertIn("停用", outcomes[0]["detail"])
         self.assertEqual(sender.calls, 0)
 
@@ -383,10 +383,10 @@ class AccountTests(BaseCase):
         tid = self.make_task(wxid="")
         outcomes = TaskScheduler(self.repo, sender=sender).run_due(now=NOW)
         self.assertFalse(outcomes[0]["success"])
-        self.assertEqual(outcomes[0]["status"], "failed")
+        self.assertEqual(outcomes[0]["status"], "intercepted")
         self.assertIn("为空", outcomes[0]["detail"])
         self.assertEqual(sender.calls, 0)
-        self.assertEqual(self.repo.get(tid)["status"], "failed")
+        self.assertEqual(self.repo.get(tid)["status"], "intercepted")
         self.assertIn("为空", self.repo.get(tid)["last_error"])
 
 

@@ -1409,7 +1409,7 @@ class Fix01ConservativeProtectionTests(BaseCase):
         self.assertEqual(sender.calls, 1)
         # 不匹配任务不得执行（预检失败明确终态，绝不发送）
         row_other = self.repo.get(tid_other)
-        self.assertEqual(row_other["status"], "failed")
+        self.assertEqual(row_other["status"], "intercepted")
         self.assertIn("不一致", row_other["last_error"])
         self.assertEqual(self.repo.list_executions(tid_other), [])
 

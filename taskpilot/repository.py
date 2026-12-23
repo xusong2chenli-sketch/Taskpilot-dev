@@ -294,6 +294,25 @@ class TaskRepository:
         ex = self.latest_execution(task_id)
         return ex["started_at"] if ex else None
 
+    def count_by_status(self, status: str) -> int:
+        """统计指定状态的任务数量（TP-ENG-001-R1：运行状态查询用）。"""
+        with self.db.transaction() as c:
+            row = c.execute("SELECT COUNT(*) AS n FROM tasks WHERE status=?", (status,)).fetchone()
+            return int(row["n"])
+
+    def cancel_task(self, task_id: int) -> bool:
+        """取消 pending/retry_wait/paused 状态的任务（TP-ENG-001-R1）。
+
+        仅允许取消未进入执行流程的任务；sending/needs_review/终态拒绝。
+        返回是否取消成功。"""
+        with self.db.transaction() as c:
+            cur = c.execute(
+                """UPDATE tasks SET status='cancelled', last_error='用户取消任务',
+                       next_retry_at=NULL, claimed_at=NULL, updated_at=CURRENT_TIMESTAMP
+                   WHERE id=? AND status IN ('pending','retry_wait','paused')""",
+                (task_id,))
+            return cur.rowcount > 0
+
     def active_lease_count(self) -> int:
         """当前活跃租约数（released_at IS NULL）。节点修改前必须等待清零或转核验。"""
         with self.db.transaction() as c:
