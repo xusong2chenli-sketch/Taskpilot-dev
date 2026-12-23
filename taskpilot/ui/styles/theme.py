@@ -1,45 +1,108 @@
-"""统一主题样式（TP-UI-001 §2/§6，正式版 UI 长期设计基准）。
+"""统一主题样式（TP-UI-STD-002 §3，0.2.0 视觉重构基准）。
 
-浅色商务风格：主色蓝、背景浅灰白、工作区白、文字深灰、次要文字中灰、
-成功绿、警告橙、失败红、边框浅灰。统一圆角/间距/字体/按钮尺寸。
-所有页面必须使用本文件的颜色常量与 build_qss()，不得各自另写一套风格。
+深蓝色侧边导航 + 浅蓝白工作区 + 白色卡片。
+主色蓝、成功绿、警告橙、失败红、文字深蓝灰。
+统一圆角/间距/字体/按钮尺寸，所有页面必须使用本文件的颜色常量与 build_qss()。
 """
 
-# ---- 颜色常量（全应用唯一来源） ----
-PRIMARY = "#2878C8"          # 主色蓝（主按钮/选中态/链接）
-PRIMARY_DARK = "#1E5FA0"     # 主色加深（按压/悬停）
-PRIMARY_LIGHT = "#E8F1FB"    # 主色浅底（信息条/选中背景）
-BG = "#F5F7FA"               # 全局背景浅灰白
-WORKSPACE = "#FFFFFF"        # 工作区白
-SIDEBAR_BG = "#FFFFFF"       # 侧边导航底色
-TEXT = "#2B3440"             # 主文字深灰
-TEXT_SECONDARY = "#6B7683"   # 次要文字中灰
-BORDER = "#E3E8EF"           # 边框浅灰
-SUCCESS = "#2E9E5B"          # 成功绿
-SUCCESS_BG = "#E6F5EC"
-WARNING = "#D98A00"          # 警告橙
+# ---- 颜色常量（全应用唯一来源，TP-UI-STD-002 参考图实测） ----
+
+# 侧栏深蓝渐变
+SIDEBAR_BG_TOP = "#133C8B"
+SIDEBAR_BG_BOTTOM = "#0A1E52"
+SIDEBAR_ACTIVE = "#2F52B6"       # 选中项高亮底
+SIDEBAR_TEXT = "#C6D4F0"         # 导航文字
+SIDEBAR_TEXT_DIM = "#7E8CA8"     # 分区标题/次要
+SIDEBAR_ACCENT = "#5B8DEF"       # 选中高亮条
+
+# 主色与状态色
+PRIMARY = "#1E6AFE"              # 主色蓝（按钮/链接/选中态）
+PRIMARY_DARK = "#1858D6"         # 按压/悬停
+PRIMARY_LIGHT = "#E0ECFF"        # 浅底（信息条/选中背景）
+SUCCESS = "#13B761"              # 成功绿
+SUCCESS_BG = "#E6F9EE"
+WARNING = "#E58A00"              # 警告橙
 WARNING_BG = "#FFF3D8"
-DANGER = "#D64545"           # 失败红
-DANGER_BG = "#FBEAEA"
-NEUTRAL = "#8A94A0"          # 普通灰
+DANGER = "#E5484D"               # 失败红
+DANGER_BG = "#FDECEC"
+NEUTRAL = "#8A94A0"              # 普通灰
 NEUTRAL_BG = "#F0F2F5"
 
-# TP-UI-003 §11：左侧深蓝导航（用户确认视觉稿）
-SIDEBAR_DARK = "#1D2B4F"         # 深蓝底
-SIDEBAR_DARK_HOVER = "#27395F"   # 悬停
-SIDEBAR_DARK_ACTIVE = "#2E4370"  # 选中底
-SIDEBAR_TEXT = "#C6D2E6"         # 导航文字浅灰蓝
-SIDEBAR_TEXT_DIM = "#7E8CA8"     # 分区标题
-SIDEBAR_ACCENT = "#5B8DEF"       # 选中高亮条/品牌
+# 工作区背景
+APP_BG = "#EEF3FF"               # 全局底色（浅蓝白）
+WORKSPACE = "#FFFFFF"            # 卡片白
+BG = APP_BG                      # 别名兼容旧代码
+
+# 卡片标题蓝
+CARD_HEADER_BLUE = "#2958DA"     # 进度卡/统计卡标题蓝
+
+# 文字
+TEXT = "#1B2A4A"                 # 主文字深蓝
+TEXT_SECONDARY = "#5C6B8A"       # 次要文字
+
+# 边框
+BORDER = "#D6DFF0"               # 浅蓝灰边框
+
+# 模拟运行胶囊
+MODE_PILL_BG = "#BBFFF2"
+MODE_PILL_TEXT = "#0A6B5C"
+
+# 底部操作栏
+BOTTOM_BAR = "#EAF0FE"
+
+# 卡片浅底
+CARD_BG = "#F7FBFE"
+
+# 内容区底
+CONTENT_BG = "#D9E5FF"
+
+# ---- 统一色值字典（测试与外部以 dict 方式访问） ----
+THEME = {
+    "SIDEBAR_BG_TOP": SIDEBAR_BG_TOP,
+    "SIDEBAR_BG_BOTTOM": SIDEBAR_BG_BOTTOM,
+    "SIDEBAR_ACTIVE": SIDEBAR_ACTIVE,
+    "SIDEBAR_TEXT": SIDEBAR_TEXT,
+    "SIDEBAR_TEXT_DIM": SIDEBAR_TEXT_DIM,
+    "SIDEBAR_ACCENT": SIDEBAR_ACCENT,
+    "PRIMARY": PRIMARY,
+    "PRIMARY_DARK": PRIMARY_DARK,
+    "PRIMARY_LIGHT": PRIMARY_LIGHT,
+    "SUCCESS": SUCCESS,
+    "SUCCESS_BG": SUCCESS_BG,
+    "WARNING": WARNING,
+    "WARNING_BG": WARNING_BG,
+    "DANGER": DANGER,
+    "DANGER_BG": DANGER_BG,
+    "NEUTRAL": NEUTRAL,
+    "NEUTRAL_BG": NEUTRAL_BG,
+    "APP_BG": APP_BG,
+    "WORKSPACE": WORKSPACE,
+    "CARD_HEADER_BLUE": CARD_HEADER_BLUE,
+    "TEXT": TEXT,
+    "TEXT_SECONDARY": TEXT_SECONDARY,
+    "TEXT_DISABLED": TEXT_SECONDARY,
+    "BORDER": BORDER,
+    "CARD_BG": CARD_BG,
+    "PAGE_BG": APP_BG,
+    "CONTENT_BG": CONTENT_BG,
+    "BOTTOM_BAR": BOTTOM_BAR,
+    "MODE_PILL_BG": MODE_PILL_BG,
+    "MODE_PILL_TEXT": MODE_PILL_TEXT,
+}
+
+# ---- 兼容旧常量别名（不破坏既有 import） ----
+SIDEBAR_DARK = SIDEBAR_BG_TOP
+SIDEBAR_DARK_HOVER = "#1A4494"
+SIDEBAR_DARK_ACTIVE = SIDEBAR_ACTIVE
 
 FONT_FAMILY = '"Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif'
-RADIUS = 6                   # 统一圆角
-BUTTON_HEIGHT = 32           # 统一按钮高度
-INPUT_HEIGHT = 30            # 统一输入框高度
-TABLE_ROW_HEIGHT = 30        # 统一表格行高
-SPACING = 12                 # 统一内容间距
+RADIUS = 10                  # 统一圆角（TP-UI-STD-002）
+BUTTON_HEIGHT = 36           # 统一按钮高度
+INPUT_HEIGHT = 34            # 统一输入框高度
+TABLE_ROW_HEIGHT = 38        # 统一表格行高
+SPACING = 14                 # 统一内容间距
 
-# 状态 → 颜色类别（成功绿/等待橙/失败红/普通灰，§6）
+# 状态 → 颜色类别
 STATUS_KIND = {
     "pending": "warning", "retry_wait": "warning", "needs_review": "warning",
     "sending": "primary",
@@ -61,68 +124,92 @@ def build_qss() -> str:
     """全局 QSS：MainWindow.apply_theme() 一次性应用，页面不再另写整体风格。"""
     return f"""
 * {{ font-family: {FONT_FAMILY}; font-size: 13px; color: {TEXT}; }}
-QMainWindow, QDialog {{ background: {BG}; }}
+QMainWindow, QDialog {{ background: {APP_BG}; }}
 QWidget#Workspace {{ background: {WORKSPACE}; }}
 
-/* ---- 侧边导航（TP-UI-003 §11：深蓝底、选中高亮） ---- */
-QWidget#Sidebar {{ background: {SIDEBAR_DARK}; border-right: 1px solid {SIDEBAR_DARK}; }}
-QLabel#SidebarBrand {{ font-size: 18px; font-weight: bold; color: #FFFFFF; padding: 18px 16px 4px 16px; }}
+/* ---- 侧边导航（TP-UI-STD-002：深蓝渐变底、选中高亮） ---- */
+QWidget#Sidebar {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 {SIDEBAR_BG_TOP}, stop:1 {SIDEBAR_BG_BOTTOM});
+    border-right: 1px solid {SIDEBAR_BG_BOTTOM};
+}}
+QLabel#SidebarBrand {{ font-size: 17px; font-weight: bold; color: #FFFFFF; padding: 18px 16px 2px 16px; }}
 QLabel#SidebarSlogan {{ color: {SIDEBAR_TEXT_DIM}; font-size: 11px; padding: 0 16px 10px 16px; }}
-QLabel#NavSection {{ color: {SIDEBAR_TEXT_DIM}; font-size: 11px; font-weight: bold; padding: 12px 16px 4px 16px; }}
+QLabel#NavSection {{ color: {SIDEBAR_TEXT_DIM}; font-size: 11px; font-weight: bold; padding: 14px 16px 4px 16px; }}
 QPushButton[navItem="true"] {{
-    text-align: left; padding: 9px 16px; border: 0; border-radius: 0;
+    text-align: left; padding: 10px 18px; border: 0; border-radius: 0;
     background: transparent; color: {SIDEBAR_TEXT}; font-size: 13px;
 }}
-QPushButton[navItem="true"]:hover {{ background: {SIDEBAR_DARK_HOVER}; color: #FFFFFF; }}
+QPushButton[navItem="true"]:hover {{ background: rgba(255,255,255,0.08); color: #FFFFFF; }}
 QPushButton[navItem="true"]:checked {{
-    background: {SIDEBAR_DARK_ACTIVE}; color: #FFFFFF; font-weight: bold;
+    background: {SIDEBAR_ACTIVE}; color: #FFFFFF; font-weight: bold;
     border-left: 3px solid {SIDEBAR_ACCENT};
 }}
+/* 底部授权卡 */
+QWidget#SidebarLicense {{
+    background: rgba(255,255,255,0.06);
+    border-top: 1px solid rgba(255,255,255,0.10);
+    border-radius: 0;
+}}
+QLabel#SidebarLicenseTitle {{ color: #FFFFFF; font-size: 12px; font-weight: bold; }}
+QLabel#SidebarLicenseInfo {{ color: {SIDEBAR_TEXT}; font-size: 11px; }}
+QLabel#SidebarVersion {{ color: {SIDEBAR_TEXT_DIM}; font-size: 10px; }}
 
-/* ---- 顶部状态栏 ---- */
-QWidget#TopBar {{ background: {WORKSPACE}; border-bottom: 1px solid {BORDER}; }}
-QScrollArea#TopBarScroll {{ background: {WORKSPACE}; border: 0; }}
-QWidget#TopBarContent {{ background: {WORKSPACE}; }}
-QScrollArea#TopBarScroll QScrollBar:horizontal {{ height: 6px; background: {WORKSPACE}; }}
+/* ---- 顶部状态栏（TP-UI-STD-002 §2：浅蓝底、分组） ---- */
+QWidget#TopBar {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 #E1E9FC, stop:1 #EAF0FE);
+    border-bottom: 1px solid {BORDER};
+}}
+QScrollArea#TopBarScroll {{ background: transparent; border: 0; }}
+QWidget#TopBarContent {{ background: transparent; }}
+QScrollArea#TopBarScroll QScrollBar:horizontal {{ height: 6px; background: transparent; }}
 QScrollArea#TopBarScroll QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 3px; }}
-QLabel#TopBarTitle {{ font-size: 16px; font-weight: bold; color: {TEXT}; }}
+QLabel#TopBarTitle {{ font-size: 15px; font-weight: bold; color: {TEXT}; }}
+QLabel#TopBarSubtitle {{ color: {TEXT_SECONDARY}; font-size: 11px; }}
 QLabel#TopBarChip {{ color: {TEXT_SECONDARY}; font-size: 12px; padding: 4px 10px;
-    background: {NEUTRAL_BG}; border-radius: 4px; }}
+    background: rgba(255,255,255,0.7); border: 1px solid {BORDER}; border-radius: 4px; }}
 QLabel#TopBarChipWarn {{ color: {WARNING}; font-size: 12px; padding: 4px 10px;
-    background: {WARNING_BG}; border-radius: 4px; }}
-/* TP-UI-003 §3.1/§11：运行模式醒目徽标（模拟=橙底，真实只读=蓝底）与平台独立状态 */
-QLabel#TopBarChipMode {{ color: #9B5B00; font-size: 12px; font-weight: bold; padding: 4px 10px;
     background: {WARNING_BG}; border: 1px solid {WARNING}; border-radius: 4px; }}
+QLabel#TopBarChipMode {{ color: {MODE_PILL_TEXT}; font-size: 12px; font-weight: bold; padding: 4px 12px;
+    background: {MODE_PILL_BG}; border: 1px solid #7EDDC8; border-radius: 12px; }}
 QLabel#TopBarChipReal {{ color: {PRIMARY_DARK}; font-size: 12px; font-weight: bold; padding: 4px 10px;
     background: {PRIMARY_LIGHT}; border: 1px solid {PRIMARY}; border-radius: 4px; }}
 QLabel#TopBarChipOk {{ color: {SUCCESS}; font-size: 12px; padding: 4px 10px;
-    background: {SUCCESS_BG}; border-radius: 4px; }}
+    background: {SUCCESS_BG}; border: 1px solid {SUCCESS}; border-radius: 4px; }}
 QLabel#TopBarChipErr {{ color: {DANGER}; font-size: 12px; padding: 4px 10px;
-    background: {DANGER_BG}; border-radius: 4px; }}
+    background: {DANGER_BG}; border: 1px solid {DANGER}; border-radius: 4px; }}
 QLabel#TopBarTime {{ color: {TEXT_SECONDARY}; font-size: 12px; padding: 4px 6px; }}
 
-/* ---- 进度条（TP-UI-003 §4 统一圆角/主色） ---- */
-QProgressBar {{ background: {NEUTRAL_BG}; border: 1px solid {BORDER}; border-radius: {RADIUS}px;
-    min-height: 14px; max-height: 18px; text-align: center; color: {TEXT}; font-size: 11px; }}
-QProgressBar::chunk {{ background: {PRIMARY}; border-radius: {RADIUS - 1}px; }}
+/* ---- 进度条（TP-UI-STD-002：粗圆角进度条） ---- */
+QProgressBar {{
+    background: {NEUTRAL_BG}; border: 1px solid {BORDER}; border-radius: 8px;
+    min-height: 18px; max-height: 22px; text-align: center; color: {TEXT}; font-size: 11px;
+}}
+QProgressBar::chunk {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 {PRIMARY}, stop:1 {SUCCESS}); border-radius: 7px; }}
 
-/* ---- 按钮（主/次/危险，统一高度） ---- */
+/* ---- 按钮（主/次/危险/成功，统一高度 36px） ---- */
 QPushButton {{
     background: {PRIMARY}; color: white; border: 0; border-radius: {RADIUS}px;
-    min-height: {BUTTON_HEIGHT}px; padding: 0 16px; font-size: 13px;
+    min-height: {BUTTON_HEIGHT}px; padding: 0 18px; font-size: 13px; font-weight: 500;
 }}
 QPushButton:hover {{ background: {PRIMARY_DARK}; }}
 QPushButton:pressed {{ background: {PRIMARY_DARK}; }}
 QPushButton:disabled {{ background: {NEUTRAL_BG}; color: {NEUTRAL}; }}
-QPushButton[btnKind="secondary"] {{ background: {NEUTRAL_BG}; color: {TEXT}; border: 1px solid {BORDER}; }}
-QPushButton[btnKind="secondary"]:hover {{ background: {BORDER}; }}
+QPushButton[btnKind="secondary"] {{
+    background: #FFFFFF; color: {TEXT}; border: 1px solid {BORDER};
+}}
+QPushButton[btnKind="secondary"]:hover {{ background: {APP_BG}; }}
 QPushButton[btnKind="danger"] {{ background: {DANGER}; color: white; }}
-QPushButton[btnKind="danger"]:hover {{ background: #B93A3A; }}
+QPushButton[btnKind="danger"]:hover {{ background: #C93A3F; }}
+QPushButton[btnKind="success"] {{ background: {SUCCESS}; color: white; }}
+QPushButton[btnKind="success"]:hover {{ background: #0FA055; }}
 
-/* ---- 输入控件（统一高度） ---- */
+/* ---- 输入控件（统一高度 34px） ---- */
 QLineEdit, QComboBox, QSpinBox, QDateTimeEdit {{
     background: {WORKSPACE}; border: 1px solid {BORDER}; border-radius: {RADIUS}px;
-    min-height: {INPUT_HEIGHT}px; padding: 0 8px; selection-background-color: {PRIMARY};
+    min-height: {INPUT_HEIGHT}px; padding: 0 10px; selection-background-color: {PRIMARY};
 }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDateTimeEdit:focus {{ border: 1px solid {PRIMARY}; }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ background: {NEUTRAL_BG}; color: {NEUTRAL}; }}
@@ -130,37 +217,64 @@ QTextEdit {{ background: {WORKSPACE}; border: 1px solid {BORDER}; border-radius:
 QComboBox::drop-down {{ border: 0; width: 22px; }}
 QCheckBox {{ spacing: 6px; }}
 
-/* ---- 表格（统一行高/表头） ---- */
+/* ---- 表格（统一行高 38px/表头蓝底） ---- */
 QTableWidget, QTableView {{
     background: {WORKSPACE}; border: 1px solid {BORDER}; border-radius: {RADIUS}px;
-    gridline-color: {BORDER}; alternate-background-color: #FAFBFC;
+    gridline-color: {BORDER}; alternate-background-color: #F7FAFF;
 }}
 QHeaderView::section {{
-    background: {NEUTRAL_BG}; color: {TEXT_SECONDARY}; font-weight: bold;
-    border: 0; border-bottom: 1px solid {BORDER}; padding: 6px 8px;
+    background: #E8EFF8; color: {TEXT_SECONDARY}; font-weight: bold;
+    border: 0; border-bottom: 2px solid {BORDER}; padding: 8px 10px;
 }}
-QTableWidget::item {{ padding: 4px 8px; }}
+QTableWidget::item {{ padding: 6px 10px; }}
 QTableWidget::item:selected {{ background: {PRIMARY_LIGHT}; color: {TEXT}; }}
 
 /* ---- 页面标题/卡片/提示 ---- */
 QLabel#PageTitle {{ font-size: 18px; font-weight: bold; color: {TEXT}; padding: 4px 0; }}
-QLabel#PageSubtitle {{ color: {TEXT_SECONDARY}; font-size: 12px; }}
-QFrame#Card {{ background: {WORKSPACE}; border: 1px solid {BORDER}; border-radius: {RADIUS}px; }}
-QLabel#CardTitle {{ color: {TEXT_SECONDARY}; font-size: 12px; }}
-QLabel#CardValue {{ font-size: 26px; font-weight: bold; color: {TEXT}; }}
+QLabel#PageSubtitle {{ color: {TEXT_SECONDARY}; font-size: 12px; padding-bottom: 6px; }}
+QFrame#Card {{
+    background: {CARD_BG}; border: 1px solid {BORDER}; border-radius: {RADIUS}px;
+    padding: 0;
+}}
+QFrame#CardBlueHeader {{
+    background: {CARD_HEADER_BLUE}; border-radius: {RADIUS}px {RADIUS}px 0 0;
+}}
+QLabel#CardTitle {{ color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500; }}
+QLabel#CardValue {{ font-size: 28px; font-weight: bold; color: {TEXT}; }}
 QLabel#CardNote {{ color: {TEXT_SECONDARY}; font-size: 11px; }}
-QLabel#HintInfo {{ color: {PRIMARY_DARK}; background: {PRIMARY_LIGHT}; padding: 8px; border-radius: {RADIUS}px; }}
-QLabel#HintWarn {{ color: #9B5B00; background: {WARNING_BG}; padding: 8px; border-radius: {RADIUS}px; }}
-QLabel#HintError {{ color: {DANGER}; background: {DANGER_BG}; padding: 8px; border-radius: {RADIUS}px; }}
-QLabel#EmptyState {{ color: {TEXT_SECONDARY}; font-size: 13px; padding: 18px; }}
-QLabel#LoadingState {{ color: {PRIMARY}; font-size: 13px; padding: 18px; }}
+QLabel#CardHeaderWhite {{ color: #FFFFFF; font-size: 14px; font-weight: bold; }}
+QLabel#HintInfo {{ color: {PRIMARY_DARK}; background: {PRIMARY_LIGHT}; padding: 10px; border-radius: {RADIUS}px; }}
+QLabel#HintWarn {{ color: #9B5B00; background: {WARNING_BG}; padding: 10px; border-radius: {RADIUS}px; }}
+QLabel#HintError {{ color: {DANGER}; background: {DANGER_BG}; padding: 10px; border-radius: {RADIUS}px; }}
+QLabel#EmptyState {{ color: {TEXT_SECONDARY}; font-size: 13px; padding: 24px; }}
+QLabel#LoadingState {{ color: {PRIMARY}; font-size: 13px; padding: 24px; }}
 
-/* ---- 状态标签 ---- */
-QLabel[badge="success"] {{ color: {SUCCESS}; background: {SUCCESS_BG}; border-radius: 4px; padding: 2px 8px; }}
-QLabel[badge="warning"] {{ color: {WARNING}; background: {WARNING_BG}; border-radius: 4px; padding: 2px 8px; }}
-QLabel[badge="danger"] {{ color: {DANGER}; background: {DANGER_BG}; border-radius: 4px; padding: 2px 8px; }}
-QLabel[badge="primary"] {{ color: {PRIMARY}; background: {PRIMARY_LIGHT}; border-radius: 4px; padding: 2px 8px; }}
-QLabel[badge="neutral"] {{ color: {TEXT_SECONDARY}; background: {NEUTRAL_BG}; border-radius: 4px; padding: 2px 8px; }}
+/* ---- 状态标签（统一圆角药丸） ---- */
+QLabel[badge="success"] {{ color: {SUCCESS}; background: {SUCCESS_BG}; border-radius: 10px; padding: 3px 10px; font-size: 12px; }}
+QLabel[badge="warning"] {{ color: {WARNING}; background: {WARNING_BG}; border-radius: 10px; padding: 3px 10px; font-size: 12px; }}
+QLabel[badge="danger"] {{ color: {DANGER}; background: {DANGER_BG}; border-radius: 10px; padding: 3px 10px; font-size: 12px; }}
+QLabel[badge="primary"] {{ color: {PRIMARY}; background: {PRIMARY_LIGHT}; border-radius: 10px; padding: 3px 10px; font-size: 12px; }}
+QLabel[badge="neutral"] {{ color: {TEXT_SECONDARY}; background: {NEUTRAL_BG}; border-radius: 10px; padding: 3px 10px; font-size: 12px; }}
+
+/* ---- 平台品牌胶囊（hnwb 蓝 / sxjob 橙） ---- */
+QLabel[platformChip="hnwb"] {{
+    color: #FFFFFF; background: {PRIMARY}; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: bold;
+}}
+QLabel[platformChip="sxjob"] {{
+    color: #FFFFFF; background: #F5871F; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: bold;
+}}
+
+/* ---- 底部固定操作栏 ---- */
+QWidget#BottomBar {{
+    background: {BOTTOM_BAR}; border-top: 1px solid {BORDER};
+}}
+QLabel#BottomBarStatus {{ color: {TEXT}; font-size: 12px; padding: 0 8px; }}
+
+/* ---- 统计卡片图标块 ---- */
+QWidget#StatIconBlue {{ background: {PRIMARY}; border-radius: 8px; }}
+QWidget#StatIconGreen {{ background: {SUCCESS}; border-radius: 8px; }}
+QWidget#StatIconRed {{ background: {DANGER}; border-radius: 8px; }}
+QWidget#StatIconOrange {{ background: {WARNING}; border-radius: 8px; }}
 
 /* ---- 滚动条/分组框/菜单 ---- */
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
@@ -172,9 +286,19 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
 QGroupBox {{ border: 1px solid {BORDER}; border-radius: {RADIUS}px; margin-top: 10px; padding-top: 6px; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {TEXT_SECONDARY}; }}
 QStatusBar {{ background: {WORKSPACE}; border-top: 1px solid {BORDER}; color: {TEXT_SECONDARY}; }}
-QMenu {{ background: {WORKSPACE}; border: 1px solid {BORDER}; }}
-QMenu::item {{ padding: 6px 24px; }}
-QMenu::item:selected {{ background: {PRIMARY_LIGHT}; color: {PRIMARY}; }}
+QMenu {{ background: {WORKSPACE}; border: 1px solid {BORDER}; border-radius: 6px; }}
+QMenu::item {{ padding: 8px 28px; }}
+QMenu::item:selected {{ background: {PRIMARY_LIGHT}; color: {PRIMARY}; border-radius: 4px; }}
+
+/* ---- 分页器 ---- */
+QPushButton[pagerBtn="true"] {{
+    background: transparent; color: {TEXT_SECONDARY}; border: 1px solid {BORDER};
+    border-radius: 4px; min-height: 28px; min-width: 28px; padding: 2px 8px; font-size: 12px;
+}}
+QPushButton[pagerBtn="true"]:hover {{ background: {APP_BG}; }}
+QPushButton[pagerBtn="true"][active="true"] {{
+    background: {PRIMARY}; color: #FFFFFF; border: 1px solid {PRIMARY};
+}}
 """
 
 

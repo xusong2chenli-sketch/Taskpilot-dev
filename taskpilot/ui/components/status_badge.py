@@ -1,4 +1,4 @@
-"""统一状态标签组件（TP-UI-001 §6）。
+"""统一状态标签组件（TP-UI-STD-002 §6，0.2.0 视觉重构）。
 
 STATUS_LABELS/status_label 的唯一定义处（main_window 从此导入，保持旧命名空间兼容）。
 颜色类别由 styles.theme.STATUS_KIND 决定：成功绿/等待橙/失败红/普通灰/发送中蓝。
@@ -22,7 +22,7 @@ def status_kind(status: str) -> str:
 
 
 def make_badge(status: str, text: str = None) -> QLabel:
-    """状态标签：统一圆角底色样式（QSS badge 属性），文字默认取状态中文名。"""
+    """状态标签：统一圆角药丸样式（QSS badge 属性），文字默认取状态中文名。"""
     label = QLabel(text if text is not None else status_label(status))
     label.setProperty("badge", status_kind(status))
     return label
@@ -32,4 +32,16 @@ def make_text_badge(text: str, kind: str = "neutral") -> QLabel:
     """任意文字的状态标签（连接状态/启用状态等非任务状态场景）。"""
     label = QLabel(text)
     label.setProperty("badge", kind)
+    return label
+
+
+def make_platform_chip(platform: str) -> QLabel:
+    """平台品牌胶囊：hnwb 蓝 / sxjob 橙（TP-UI-STD-002 任务列表平台列）。"""
+    label = QLabel(platform)
+    if "hnwb" in platform.lower():
+        label.setProperty("platformChip", "hnwb")
+    elif "sxjob" in platform.lower():
+        label.setProperty("platformChip", "sxjob")
+    else:
+        label.setProperty("badge", "primary")
     return label

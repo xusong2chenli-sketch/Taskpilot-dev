@@ -1,10 +1,12 @@
-"""统一顶部状态栏组件（TP-UI-001 §4）。
+"""统一顶部状态栏组件（TP-UI-STD-002 §2，0.2.0 视觉重构）。
 
-展示：软件名/版本号/系统运行状态/节点状态/外部平台同步状态/
-企微登录状态（真实检测未实现，固定标注「未接入」，不得伪装真实登录态）。
+展示：品牌与副标题｜节点状态｜hnwb/sxjob 双平台独立状态｜
+运行模式胶囊（模拟=青绿）｜企微登录状态（未接入）｜授权状态（未接入）｜
+北京时间时钟｜最小化到托盘按钮。
 所有状态从 MainWindow 持有的真实服务读取。
 """
-from PySide6.QtWidgets import QWidget, QHBoxLayout, QLabel, QPushButton, QScrollArea
+from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QLabel,
+                                QPushButton, QScrollArea, QFrame)
 from PySide6.QtCore import Signal, Qt, QTimer
 from ...config import APP_VERSION
 from ...time_utils import business_now
@@ -16,14 +18,14 @@ class TopBar(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("TopBar")
-        self.setFixedHeight(52)
+        self.setFixedHeight(56)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        # 状态条内容较宽：放入横向滚动容器，窗口缩小时出滚动条而不是撑宽窗口
+        # 状态条内容较宽：放入横向滚动容器
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
-        scroll.setFixedHeight(52)
+        scroll.setFixedHeight(56)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -33,51 +35,71 @@ class TopBar(QWidget):
         content.setObjectName("TopBarContent")
         scroll.setWidget(content)
         layout = QHBoxLayout(content)
-        layout.setContentsMargins(16, 8, 16, 8)
-        layout.setSpacing(8)
-        title = QLabel("TaskPilot")
+        layout.setContentsMargins(18, 8, 18, 8)
+        layout.setSpacing(10)
+        # 品牌区
+        title = QLabel("✈  TaskPilot")
         title.setObjectName("TopBarTitle")
         layout.addWidget(title)
-        self.version_chip = QLabel(f"开发测试版 v{APP_VERSION}")
-        self.version_chip.setObjectName("TopBarChip")
-        layout.addWidget(self.version_chip)
-        self.system_chip = QLabel("运行中（模拟发送）")
-        self.system_chip.setObjectName("TopBarChip")
-        layout.addWidget(self.system_chip)
+        subtitle = QLabel("企业微信智能任务发送系统")
+        subtitle.setObjectName("TopBarSubtitle")
+        layout.addWidget(subtitle)
+        # 分隔线
+        sep1 = QFrame()
+        sep1.setFixedWidth(1)
+        sep1.setStyleSheet(f"background: #C6D4F0;")
+        sep1.setFixedHeight(28)
+        layout.addWidget(sep1)
+        # 节点状态
         self.node_chip = QLabel("节点：未配置")
         self.node_chip.setObjectName("TopBarChipWarn")
         layout.addWidget(self.node_chip)
-        self.sync_chip = QLabel("同步：尚未同步")
-        self.sync_chip.setObjectName("TopBarChip")
-        layout.addWidget(self.sync_chip)
-        # TP-UI-003 §3.1/§11：两平台独立状态（互不影响），运行模式醒目标识
+        # TP-UI-003 §3.1/§11：两平台独立状态（互不影响）
         self.hnwb_chip = QLabel("hnwb.net：未配置")
         self.hnwb_chip.setObjectName("TopBarChip")
         layout.addWidget(self.hnwb_chip)
         self.sxjob_chip = QLabel("sxjob.net：未配置")
         self.sxjob_chip.setObjectName("TopBarChip")
         layout.addWidget(self.sxjob_chip)
-        self.mode_chip = QLabel("模拟模式")
+        # 运行模式胶囊（醒目青绿色）
+        self.mode_chip = QLabel("模拟运行 ▾")
         self.mode_chip.setObjectName("TopBarChipMode")
         self.mode_chip.setToolTip("真实企业微信发送尚未接入：当前所有发送均为模拟结果，不代表真实发送成功。")
         layout.addWidget(self.mode_chip)
-        self.wecom_chip = QLabel("企微登录：未接入")
+        # 企微登录（未接入）
+        self.wecom_chip = QLabel("企微：未接入")
         self.wecom_chip.setToolTip("企业微信登录状态真实检测尚未实现，待后续版本接入；当前不展示真实登录态。")
         self.wecom_chip.setObjectName("TopBarChipWarn")
         layout.addWidget(self.wecom_chip)
+        # 授权（未接入）
         self.license_chip = QLabel("授权：未接入")
         self.license_chip.setToolTip("正式授权服务尚未接入，本版本不校验授权；不展示虚假授权状态。")
         self.license_chip.setObjectName("TopBarChipWarn")
         layout.addWidget(self.license_chip)
+        # 同步状态（保留旧属性名）
+        self.sync_chip = QLabel("同步：尚未同步")
+        self.sync_chip.setObjectName("TopBarChip")
+        layout.addWidget(self.sync_chip)
+        # 系统状态（保留旧属性名）
+        self.system_chip = QLabel("运行中（模拟发送）")
+        self.system_chip.setObjectName("TopBarChip")
+        layout.addWidget(self.system_chip)
+        # 版本号
+        self.version_chip = QLabel(f"v{APP_VERSION}")
+        self.version_chip.setObjectName("TopBarChip")
+        layout.addWidget(self.version_chip)
+        # 弹性空间
+        layout.addStretch(1)
+        # 北京时间时钟
         self.time_label = QLabel()
         self.time_label.setObjectName("TopBarTime")
         layout.addWidget(self.time_label)
-        layout.addStretch(1)
+        # 最小化到托盘
         self.tray_button = QPushButton("最小化到托盘")
         self.tray_button.setProperty("btnKind", "secondary")
         self.tray_button.clicked.connect(self.minimize_requested.emit)
         layout.addWidget(self.tray_button)
-        # 顶栏时间：每秒刷新（GUI 定时器，不涉及后台业务线程）
+        # 时钟定时器（每秒刷新，GUI 定时器，不涉及后台业务线程）
         self._clock = QTimer(self)
         self._clock.setInterval(1000)
         self._clock.timeout.connect(self._tick_time)
@@ -86,7 +108,10 @@ class TopBar(QWidget):
 
     def _tick_time(self):
         # TP-INT-001 P1：时钟统一展示北京时间（业务时区），不随系统时区漂移
-        self.time_label.setText(business_now().strftime("%Y-%m-%d %H:%M:%S") + "（北京时间）")
+        now = business_now()
+        weekdays = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+        wd = weekdays[now.weekday()]
+        self.time_label.setText(now.strftime("%Y-%m-%d %H:%M:%S") + f" {wd}（北京时间）")
 
     def refresh_platforms(self, states: dict) -> None:
         """TP-UI-003：双平台独立状态（WorkbenchService.get_platform_states 真实口径）。
@@ -131,11 +156,10 @@ class TopBar(QWidget):
         sync_text = "开启" if sync_enabled else "暂停"
         last_short = (last_sync_at or "").replace("T", " ")
         if len(last_short) >= 19:
-            last_short = last_short[11:19]  # 顶栏只展示时分秒，完整时间见悬停提示与同步页
+            last_short = last_short[11:19]
         self.sync_chip.setText(f"同步：{sync_text} · {interval}s · 最近 {last_short or '尚未同步'}")
         self.sync_chip.setToolTip(f"外部平台自动同步：{sync_text}（模拟数据源，未连接外部平台）\n"
                                   f"间隔 {interval} 秒；最近同步：{last_sync_at or '尚未同步'}")
-        # objectName 变更后需重新抛光样式
         for chip in (self.node_chip,):
             chip.style().unpolish(chip)
             chip.style().polish(chip)
