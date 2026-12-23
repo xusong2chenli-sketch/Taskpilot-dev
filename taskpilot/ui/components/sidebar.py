@@ -8,6 +8,7 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton,
                                 QButtonGroup, QSizePolicy, QHBoxLayout)
 from PySide6.QtCore import Signal, Qt
+from PySide6.QtGui import QPainter, QColor
 
 # (分区标题, [(页面key, 图标, 菜单文字)])
 NAV_ITEMS = [
@@ -30,7 +31,7 @@ class Sidebar(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("Sidebar")
-        self.setFixedWidth(180)
+        self.setFixedWidth(200)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -46,11 +47,22 @@ class Sidebar(QWidget):
         self._group.setExclusive(True)
         self.buttons = {}
         for key, icon, text in NAV_ITEMS:
-            btn = QPushButton(f"  {icon}   {text}")
+            btn = QPushButton()
             btn.setProperty("navItem", True)
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            # 图标和文字分开，图标用更大的字号
+            btn_layout = QHBoxLayout(btn)
+            btn_layout.setContentsMargins(24, 12, 24, 12)
+            btn_layout.setSpacing(8)
+            icon_label = QLabel(icon)
+            icon_label.setProperty("navIcon", True)
+            icon_label.setStyleSheet("font-size: 18px; color: #FFFFFF;")
+            text_label = QLabel(text)
+            text_label.setProperty("navText", True)
+            btn_layout.addWidget(icon_label)
+            btn_layout.addWidget(text_label, 1)
             self._group.addButton(btn)
             self.buttons[key] = btn
             layout.addWidget(btn)
@@ -89,8 +101,49 @@ class Sidebar(QWidget):
         self._version_label.setAlignment(Qt.AlignCenter)
         self._version_label.setContentsMargins(0, 4, 0, 8)
         layout.addWidget(self._version_label)
+        # 直接设置侧栏样式（最高优先级，不受全局 stylesheet 干扰）
+        self.setStyleSheet("""
+            QWidget#Sidebar {
+                background: #0D2B6B;
+            }
+            QLabel {
+                color: #FFFFFF;
+                background: transparent;
+            }
+            QLabel[navIcon="true"] {
+                font-size: 22px;
+                font-weight: bold;
+                min-width: 28px;
+            }
+            QLabel[navText="true"] {
+                font-size: 13px;
+                font-weight: 400;
+            }
+            QPushButton[navItem="true"] {
+                border: 0;
+                border-radius: 0;
+                background: transparent;
+            }
+            QPushButton[navItem="true"]:hover {
+                background: rgba(255,255,255,0.08);
+            }
+            QPushButton[navItem="true"]:checked {
+                background: #1E56C8;
+            }
+            QPushButton[navItem="true"]:checked QLabel {
+                font-weight: 700;
+            }
+        """)
+        self.setAutoFillBackground(True)
         # 默认选中工作台
         self.buttons["dashboard"].setChecked(True)
+
+    def paintEvent(self, event):
+        """强制绘制深蓝色背景（QWidget 默认不绘制 QSS background 属性）。"""
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#0D2B6B"))
+        painter.end()
+        super().paintEvent(event)
 
     def set_current(self, key: str) -> None:
         """程序化选中（不发 page_selected 信号，避免重复切换）。"""

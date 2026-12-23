@@ -149,7 +149,7 @@ class DashboardPage(QWidget):
         right_layout.setSpacing(theme.SPACING)
         right_layout.addWidget(self._build_progress_card())
         right_layout.addWidget(self._build_ledger_card(), 1)
-        right_layout.addWidget(self._build_system_card())
+        right_layout.addWidget(self._build_system_card(), 1)
         self.main_split.addWidget(left)
         self.main_split.addWidget(right)
         self.main_split.setStretchFactor(0, 3)
@@ -487,10 +487,18 @@ class DashboardPage(QWidget):
     def _refresh_impl(self):
         wb = self.win.workbench
         stats = wb.get_stats()
-        self.card_today.set_value(stats["today_total"])
-        self.card_success.set_value(stats["today_success"], color=theme.SUCCESS)
-        self.card_failed.set_value(stats["today_failed"], color=theme.DANGER)
-        self.card_waiting.set_value(stats["today_waiting"], color=theme.WARNING)
+        total = stats["today_total"] or 0
+        succ = stats["today_success"] or 0
+        fail = stats["today_failed"] or 0
+        wait = stats["today_waiting"] or 0
+
+        def _pct(n):
+            return f"{n / total * 100:.1f}%" if total else "—"
+
+        self.card_today.set_value(total)
+        self.card_success.set_value(succ, color=theme.SUCCESS, rate=_pct(succ))
+        self.card_failed.set_value(fail, color=theme.DANGER, rate=_pct(fail))
+        self.card_waiting.set_value(wait, color=theme.WARNING, rate=_pct(wait))
         self.extra_stats.setText(
             f"全库任务 {stats['all_total']} · 执行中 {stats['running_total']} · "
             f"待人工核验 {stats['review_total']}（统计时间：今日 {business_now().strftime('%Y-%m-%d')}，北京时间）")

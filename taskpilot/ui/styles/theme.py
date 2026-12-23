@@ -8,11 +8,11 @@
 # ---- 颜色常量（全应用唯一来源，TP-UI-STD-002 参考图实测） ----
 
 # 侧栏深蓝渐变
-SIDEBAR_BG_TOP = "#133C8B"
-SIDEBAR_BG_BOTTOM = "#0A1E52"
-SIDEBAR_ACTIVE = "#3B82F6"       # 选中项高亮底（参考图亮蓝）
-SIDEBAR_TEXT = "#C6D4F0"         # 导航文字
-SIDEBAR_TEXT_DIM = "#A0ADCA"     # 分区标题/次要（D-007：提升对比度至 WCAG AA 4.5:1+）
+SIDEBAR_BG_TOP = "#0D2B6B"
+SIDEBAR_BG_BOTTOM = "#071A42"
+SIDEBAR_ACTIVE = "#1E56C8"       # 选中项高亮底（参考图亮蓝）
+SIDEBAR_TEXT = "#E8EDFF"         # 导航文字（高亮白蓝）
+SIDEBAR_TEXT_DIM = "#B0BDD8"     # 分区标题/次要
 SIDEBAR_ACCENT = "#5B8DEF"       # 选中高亮条
 
 # 主色与状态色
@@ -127,23 +127,22 @@ def build_qss() -> str:
 QMainWindow, QDialog {{ background: {APP_BG}; }}
 QWidget#Workspace {{ background: {WORKSPACE}; }}
 
-/* ---- 侧边导航（TP-UI-STD-002：深蓝渐变底、选中高亮） ---- */
+/* ---- 侧边导航（TP-UI-STD-002：深蓝底、选中高亮） ---- */
 QWidget#Sidebar {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 {SIDEBAR_BG_TOP}, stop:1 {SIDEBAR_BG_BOTTOM});
+    background: {SIDEBAR_BG_TOP};
     border-right: 1px solid {SIDEBAR_BG_BOTTOM};
 }}
-QLabel#SidebarBrand {{ font-size: 17px; font-weight: bold; color: #FFFFFF; padding: 18px 16px 2px 16px; }}
-QLabel#SidebarSlogan {{ color: {SIDEBAR_TEXT_DIM}; font-size: 11px; padding: 0 16px 10px 16px; }}
+QLabel#SidebarBrand {{ font-size: 20px; font-weight: 800; color: #FFFFFF; padding: 24px 20px 6px 20px; letter-spacing: 2px; }}
+QLabel#SidebarSlogan {{ color: {SIDEBAR_TEXT_DIM}; font-size: 11px; padding: 0 20px 18px 20px; }}
 QLabel#NavSection {{ color: {SIDEBAR_TEXT_DIM}; font-size: 11px; font-weight: bold; padding: 14px 16px 4px 16px; }}
 QPushButton[navItem="true"] {{
-    text-align: left; padding: 10px 18px; border: 0; border-radius: 0;
-    background: transparent; color: {SIDEBAR_TEXT}; font-size: 13px;
+    text-align: left; padding: 12px 24px; border: 0; border-radius: 0;
+    background: transparent; color: #FFFFFF; font-size: 13px; font-weight: 400;
 }}
 QPushButton[navItem="true"]:hover {{ background: rgba(255,255,255,0.08); color: #FFFFFF; }}
 QPushButton[navItem="true"]:checked {{
-    background: {SIDEBAR_ACTIVE}; color: #FFFFFF; font-weight: bold;
-    border-left: 3px solid {SIDEBAR_ACCENT};
+    background: {SIDEBAR_ACTIVE}; color: #FFFFFF; font-weight: 700;
+    border: 0;
 }}
 /* 底部授权卡 */
 QWidget#SidebarLicense {{
@@ -234,14 +233,14 @@ QLabel#PageSubtitle {{ color: {TEXT_SECONDARY}; font-size: 12px; padding-bottom:
 QFrame#Card {{
     background: {CARD_BG}; border: 1px solid {BORDER}; border-radius: {RADIUS}px;
     padding: 0;
-    border-bottom: 2px solid rgba(0,0,0,0.04);
-    border-right: 2px solid rgba(0,0,0,0.03);
+    border-bottom: 3px solid rgba(0,0,0,0.06);
+    border-right: 3px solid rgba(0,0,0,0.04);
 }}
 QFrame#CardBlueHeader {{
     background: {CARD_HEADER_BLUE}; border-radius: {RADIUS}px {RADIUS}px 0 0;
 }}
-QLabel#CardTitle {{ color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500; }}
-QLabel#CardValue {{ font-size: 28px; font-weight: bold; color: {TEXT}; }}
+QLabel#CardTitle {{ color: {TEXT_SECONDARY}; font-size: 13px; font-weight: 500; }}
+QLabel#CardValue {{ font-size: 52px; font-weight: 900; color: {TEXT}; padding: 4px 0; line-height: 1; }}
 QLabel#CardNote {{ color: {TEXT_SECONDARY}; font-size: 11px; }}
 QLabel#CardHeaderWhite {{ color: #FFFFFF; font-size: 14px; font-weight: bold; }}
 QLabel#HintInfo {{ color: {PRIMARY_DARK}; background: {PRIMARY_LIGHT}; padding: 10px; border-radius: {RADIUS}px; }}
@@ -268,6 +267,9 @@ QLabel[platformChip="sxjob"] {{
 /* ---- 底部固定操作栏 ---- */
 QWidget#BottomBar {{
     background: #FFFFFF; border-top: 2px solid {BORDER};
+}}
+QWidget#BottomBar QPushButton {{
+    min-height: 42px; padding: 0 24px; font-size: 14px; font-weight: 600;
 }}
 QLabel#BottomBarStatus {{ color: {TEXT}; font-size: 13px; font-weight: 500; padding: 0 8px; }}
 
@@ -303,14 +305,14 @@ QProgressBar#ProgressBigBar::chunk {{
 }}
 
 /* ---- 大号分数/百分比（工作台执行进度卡） ---- */
-QLabel#BigFraction {{ font-size: 38px; font-weight: 800; color: {TEXT}; }}
-QLabel#BigPercent {{ font-size: 24px; font-weight: 700; color: {PRIMARY}; }}
+QLabel#BigFraction {{ font-size: 48px; font-weight: 900; color: {TEXT}; }}
+QLabel#BigPercent {{ font-size: 32px; font-weight: 800; color: {PRIMARY}; }}
 
 /* ---- 图例圆点 ---- */
 QWidget#LegendDot {{ border-radius: 5px; min-width: 10px; min-height: 10px; max-width: 10px; max-height: 10px; }}
 
 /* ---- 系统状态项 ---- */
-QLabel#SystemItem {{ background: #F0F4FA; border-radius: 8px; padding: 10px; }}
+QLabel#SystemItem {{ background: #F0F4FA; border-radius: 8px; padding: 10px; border: 1px solid rgba(0,0,0,0.04); }}
 
 /* ---- 分页器 ---- */
 QPushButton[pagerBtn="true"] {{
