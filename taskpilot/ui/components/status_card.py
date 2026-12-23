@@ -32,11 +32,11 @@ class StatusCard(QFrame):
                 "warning": "StatIconOrange",
             }
             icon_widget.setObjectName(kind_map.get(icon_kind, "StatIconBlue"))
-            icon_widget.setFixedSize(40, 40)
+            icon_widget.setFixedSize(44, 44)
             il = QHBoxLayout(icon_widget)
             il.setContentsMargins(0, 0, 0, 0)
             self._icon_label = QLabel(icon_text)
-            self._icon_label.setStyleSheet("color: #FFFFFF; font-size: 20px; background: transparent;")
+            self._icon_label.setStyleSheet("color: #FFFFFF; font-size: 22px; background: transparent;")
             self._icon_label.setAlignment(Qt.AlignCenter)
             il.addWidget(self._icon_label)
             header.addWidget(icon_widget)

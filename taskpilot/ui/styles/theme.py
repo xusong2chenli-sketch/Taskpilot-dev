@@ -166,19 +166,19 @@ QScrollArea#TopBarScroll QScrollBar:horizontal {{ height: 6px; background: trans
 QScrollArea#TopBarScroll QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 3px; }}
 QLabel#TopBarTitle {{ font-size: 15px; font-weight: bold; color: {TEXT}; }}
 QLabel#TopBarSubtitle {{ color: {TEXT_SECONDARY}; font-size: 11px; }}
-QLabel#TopBarChip {{ color: {TEXT_SECONDARY}; font-size: 12px; padding: 4px 10px;
+QLabel#TopBarChip {{ color: {TEXT_SECONDARY}; font-size: 11px; padding: 3px 8px;
     background: rgba(255,255,255,0.7); border: 1px solid {BORDER}; border-radius: 4px; }}
-QLabel#TopBarChipWarn {{ color: {WARNING}; font-size: 12px; padding: 4px 10px;
+QLabel#TopBarChipWarn {{ color: {WARNING}; font-size: 11px; padding: 3px 8px;
     background: {WARNING_BG}; border: 1px solid {WARNING}; border-radius: 4px; }}
-QLabel#TopBarChipMode {{ color: {MODE_PILL_TEXT}; font-size: 12px; font-weight: bold; padding: 4px 12px;
+QLabel#TopBarChipMode {{ color: {MODE_PILL_TEXT}; font-size: 11px; font-weight: bold; padding: 3px 10px;
     background: {MODE_PILL_BG}; border: 1px solid #7EDDC8; border-radius: 12px; }}
-QLabel#TopBarChipReal {{ color: {PRIMARY_DARK}; font-size: 12px; font-weight: bold; padding: 4px 10px;
+QLabel#TopBarChipReal {{ color: {PRIMARY_DARK}; font-size: 11px; font-weight: bold; padding: 3px 8px;
     background: {PRIMARY_LIGHT}; border: 1px solid {PRIMARY}; border-radius: 4px; }}
-QLabel#TopBarChipOk {{ color: {SUCCESS}; font-size: 12px; padding: 4px 10px;
+QLabel#TopBarChipOk {{ color: {SUCCESS}; font-size: 11px; padding: 3px 8px;
     background: {SUCCESS_BG}; border: 1px solid {SUCCESS}; border-radius: 4px; }}
-QLabel#TopBarChipErr {{ color: {DANGER}; font-size: 12px; padding: 4px 10px;
+QLabel#TopBarChipErr {{ color: {DANGER}; font-size: 11px; padding: 3px 8px;
     background: {DANGER_BG}; border: 1px solid {DANGER}; border-radius: 4px; }}
-QLabel#TopBarTime {{ color: {TEXT_SECONDARY}; font-size: 13px; font-weight: 500; padding: 4px 6px; }}
+QLabel#TopBarTime {{ color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500; padding: 2px 4px; }}
 
 /* ---- 进度条（TP-UI-STD-002：粗圆角进度条） ---- */
 QProgressBar {{
@@ -234,6 +234,8 @@ QLabel#PageSubtitle {{ color: {TEXT_SECONDARY}; font-size: 12px; padding-bottom:
 QFrame#Card {{
     background: {CARD_BG}; border: 1px solid {BORDER}; border-radius: {RADIUS}px;
     padding: 0;
+    border-bottom: 2px solid rgba(0,0,0,0.04);
+    border-right: 2px solid rgba(0,0,0,0.03);
 }}
 QFrame#CardBlueHeader {{
     background: {CARD_HEADER_BLUE}; border-radius: {RADIUS}px {RADIUS}px 0 0;
@@ -265,9 +267,9 @@ QLabel[platformChip="sxjob"] {{
 
 /* ---- 底部固定操作栏 ---- */
 QWidget#BottomBar {{
-    background: {BOTTOM_BAR}; border-top: 1px solid {BORDER};
+    background: #FFFFFF; border-top: 2px solid {BORDER};
 }}
-QLabel#BottomBarStatus {{ color: {TEXT}; font-size: 12px; padding: 0 8px; }}
+QLabel#BottomBarStatus {{ color: {TEXT}; font-size: 13px; font-weight: 500; padding: 0 8px; }}
 
 /* ---- 统计卡片图标块 ---- */
 QWidget#StatIconBlue {{ background: {PRIMARY}; border-radius: 20px; }}
@@ -301,8 +303,8 @@ QProgressBar#ProgressBigBar::chunk {{
 }}
 
 /* ---- 大号分数/百分比（工作台执行进度卡） ---- */
-QLabel#BigFraction {{ font-size: 30px; font-weight: bold; color: {TEXT}; }}
-QLabel#BigPercent {{ font-size: 18px; font-weight: bold; color: {PRIMARY}; }}
+QLabel#BigFraction {{ font-size: 38px; font-weight: 800; color: {TEXT}; }}
+QLabel#BigPercent {{ font-size: 24px; font-weight: 700; color: {PRIMARY}; }}
 
 /* ---- 图例圆点 ---- */
 QWidget#LegendDot {{ border-radius: 5px; min-width: 10px; min-height: 10px; max-width: 10px; max-height: 10px; }}

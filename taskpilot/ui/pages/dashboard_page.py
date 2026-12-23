@@ -154,7 +154,7 @@ class DashboardPage(QWidget):
         self.main_split.addWidget(right)
         self.main_split.setStretchFactor(0, 3)
         self.main_split.setStretchFactor(1, 2)
-        self.main_split.setSizes([620, 420])
+        self.main_split.setSizes([660, 440])
 
         # 窄窗模式：右列切换为标签页抽屉
         self.narrow_tabs = QStackedWidget()
