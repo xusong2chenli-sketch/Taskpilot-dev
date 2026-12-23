@@ -1,0 +1,28 @@
+test_business_now_fixed_offset (tests.test_tp_int001.BusinessTimezoneTests.test_business_now_fixed_offset) ... ok
+test_get_stats_uses_business_today (tests.test_tp_int001.BusinessTimezoneTests.test_get_stats_uses_business_today) ... ok
+test_migration_seed_timestamp_business_tz (tests.test_tp_int001.BusinessTimezoneTests.test_migration_seed_timestamp_business_tz) ... ok
+test_three_system_timezones_subprocess (tests.test_tp_int001.BusinessTimezoneTests.test_three_system_timezones_subprocess)
+子进程 TZ=UTC/Asia/Shanghai/America/Los_Angeles： ... ok
+test_r3_modules_and_workbench_coexist (tests.test_tp_int001.IntegrationLoadTests.test_r3_modules_and_workbench_coexist) ... ok
+test_repository_both_sides_methods_coexist (tests.test_tp_int001.IntegrationLoadTests.test_repository_both_sides_methods_coexist) ... ok
+test_version_is_int1 (tests.test_tp_int001.IntegrationLoadTests.test_version_is_int1) ... ok
+test_config_isolation (tests.test_tp_int001.PlatformIsolationTests.test_config_isolation) ... ok
+test_key_not_in_event_export (tests.test_tp_int001.PlatformIsolationTests.test_key_not_in_event_export) ... ok
+test_key_not_in_ui_states (tests.test_tp_int001.PlatformIsolationTests.test_key_not_in_ui_states) ... ok
+test_authoritative_map (tests.test_tp_int001.StatusMappingIntegrationTests.test_authoritative_map) ... ok
+test_inflight_external_sending_not_schedulable (tests.test_tp_int001.StatusMappingIntegrationTests.test_inflight_external_sending_not_schedulable) ... ok
+test_review_no_control_entry (tests.test_tp_int001.StatusMappingIntegrationTests.test_review_no_control_entry) ... ok
+test_terminal_no_resurrection_via_external_status (tests.test_tp_int001.StatusMappingIntegrationTests.test_terminal_no_resurrection_via_external_status) ... ok
+test_ui_control_allowed_sets (tests.test_tp_int001.StatusMappingIntegrationTests.test_ui_control_allowed_sets) ... ok
+test_unknown_null_fail_closed (tests.test_tp_int001.StatusMappingIntegrationTests.test_unknown_null_fail_closed) ... ok
+test_dashboard_beijing_label_and_clock (tests.test_tp_int001.UiIntegrationTests.test_dashboard_beijing_label_and_clock) ... ok
+test_ledger_simulated_mark (tests.test_tp_int001.UiIntegrationTests.test_ledger_simulated_mark) ... ok
+test_review_hint_no_resend (tests.test_tp_int001.UiIntegrationTests.test_review_hint_no_resend) ... ok
+test_empty_stats_all_zero (tests.test_tp_int001.WorkbenchDataTests.test_empty_stats_all_zero) ... ok
+test_platform_filter_and_detail (tests.test_tp_int001.WorkbenchDataTests.test_platform_filter_and_detail) ... ok
+test_system_states_truthful (tests.test_tp_int001.WorkbenchDataTests.test_system_states_truthful) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 6.999s
+
+OK

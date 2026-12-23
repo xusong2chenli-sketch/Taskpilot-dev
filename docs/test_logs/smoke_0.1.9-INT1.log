@@ -1,0 +1,18 @@
+qapplication ready
+phase_empty OK: stats all zero, empty hint visible
+mock platform up: http://127.0.0.1:63676
+http manual sync done: 21 tasks
+dual platform states: hnwb=同步异常 sxjob=已配置·待验证
+test_mock_connection ok (local HTTP, wording checked)
+resize smoke: 1280 -> 1024
+close done hidden=True
+SMOKE_OK shots=8
+  01_工作台_空状态.png 1600x1000 147424B
+  02_工作台_任务详情.png 1600x1000 200448B
+  03_工作台_双平台状态.png 1600x1000 200568B
+  04_工作台_需人工核验.png 1600x1000 200928B
+  04b_人工核验页.png 1600x1000 96760B
+  05_平台数据同步_模拟模式.png 1600x1000 166250B
+  06_工作台_窄窗抽屉.png 1125x875 113895B
+  07_最大化_工作台.png 1920x1001 219012B
+http-sync/detail/dual-platform/review/mock-banner/narrow/maximize/restore/resize/close: OK

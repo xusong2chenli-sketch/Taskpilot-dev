@@ -1,7 +1,18 @@
 # TaskPilot 项目状态
-- 当前版本：0.1.8-R1 开发测试版（**TP-API-001-R1 真实平台只读 API 适配与职位消息生成**完成，**待审核，未认定正式通过，不得提前合并**；真实平台带 Key 验证未完成，阻塞于用户提供 OpenAPI JSON＋只读 Key）
-- 基线：TP-API-001 收口 HEAD ba0a312760fb302f0a3dd490d376f15fceb27030（feature/TP-API-001-mock-platform-api，**尚未通过审核、未合并 develop**）；R1 在原分支增量开发
-- 主题：保留模拟 API＋真实 hnwb.net 只读适配（X-Api-Key 头/仅 GET/五接口）＋DPAPI 密钥加密＋职位信息获取/详情链接/消息生成（模板可配置）＋外部群 chat_id 人工映射（零自动关联）；**本轮零数据库迁移（沿用 v6）**，发送安全机制与单节点规则零回退；真实企微发送仍禁用，不宣称 exactly-once
+- 当前版本：**0.1.9-INT1 集成候选版**（TP-INT-001：R3 API 与 0.1.9 工作台集成修正；**待 ChatGPT 独立审核，未认定正式通过，不得提前合并 main/develop**；hnwb 真实带 Key 联调未做，旧 Key 已暴露禁用）
+- 当前分支：`feature/TP-INT-001-r3-ui003-integration`（起点 `06c8801`；merge commit `796e21f468f1504a6b9d65575cee1e073e91a50b` 合入 R3 `e55b7934c3299045e48f7111e723c0e420381e63`；UI 基线 `cb04d97405c4f03c92734bda9a1f9ea79e0b7d73`；共同基准 `1a16933`）；main/develop=`6a2b38f26af179822875f8852060b91d252512b2` 未动；v0.1.4 标签完好
+- 主题：TP-UI-003 工作台六区（0.1.9）＋TP-API-001-R3（递归脱敏/业务时区 Asia-Shanghai/状态映射权威/分页节流）集成；**本轮零数据库迁移（沿用 v6）**；发送安全机制与单节点规则零回退；真实企微发送仍禁用，不宣称 exactly-once
+
+## TP-INT-001 集成轮（0.1.9-INT1，2026-12-23）
+1. **合并**：`git merge --no-ff feature/TP-API-001-R3-hardening` → `796e21f`（双父 `06c8801`+`e55b793`，37 文件 +3612/−177）。冲突 2 处逐项解决：`config.py` 版本 `0.1.9-INT1`；`dashboard_page._refresh_impl` 保留 UI-003 `WorkbenchService.get_stats()` 服务链并吸收 R3 业务时区意图（R3 旧 `repo.dashboard_stats` 链路在 UI 重写后不存在）。`repository.py` 自动合并双方方法共存。未整目录覆盖。
+2. **P1-1 业务时区**（`df57a85`）：`workbench_service` get_stats/get_system_states 改 `business_now()`；`topbar._tick_time`、`migrations._now_str`、`dashboard` 文案同口径；两夹具 `TODAY` 改 `business_now()`（非放宽断言，理由书面记录）。另修真实 UI 缺陷：`dashboard_page._on_task_selected()` 末尾补 `_refresh_control_bar()`（待核验任务误显可用按钮）。
+3. **P1-2 状态映射文档**（`2eba947`）：`交付报告_TP-API-001-R3.md` §4「1创建中→pending」→「paused（状态待核验，非永久冻结）」，以 `REAL_STATUS_MAP[1]="paused"` 为准；全仓唯一矛盾处。
+4. **P1-3 接口兼容**：8 项核对全部兼容无需改码（群主已脱敏列/sxjob 白名单三字段/无内部函数引用/TaskService 四方法边界一致/WorkbenchService 构造兼容/needs_review 无快捷重发/sender·license 恒 ok=False/错误出口已脱敏）。
+5. **额外安全修复**（`ae1c129`）：`repository.add_send_log` 落库前 `sanitize_text()`（补全 R3 §2 出口，防 Key 经 send_logs 进事件流/导出）。
+6. **集成专项**（`46ca3d2`）：`tests/test_tp_int001.py` 22 项（同载/双平台隔离与 Key 不外泄/三时区一致/状态映射与终态防复活/空库全零/筛选详情/needs_review/模拟标注）。
+7. **测试**：全量 **695 项 OK（299.667s）**＝R3 622＋UI 621−R2 570＋22；专项 22 OK（6.999s）；compileall 通过；windows 真实渲染冒烟 SMOKE_OK 8 张截图（`docs/ui_screenshots_0.1.9-INT1/`）。原始日志 `docs/test_logs/*_0.1.9-INT1.log`。
+8. **文档**：`docs/交付报告_TP-INT-001.md`、`集成测试报告_TP-INT-001.md`、`冲突处理说明_TP-INT-001.md`、`文件修改清单_TP-INT-001.md`、`已知问题与下一步建议_TP-INT-001.md`；README/CHANGELOG 升 0.1.9-INT1。
+9. **未完成/阻塞**：hnwb 真实带 Key 联调（旧 Key 已暴露禁用）；sxjob 本次无真实请求（仅 R2 历史只读验证）；真实企微发送、授权服务器、离线 7 天、防回拨、EXE、多 wxid、端到端 exactly-once 均未实现。集成通过 ≠ 真实链路验收通过。
 - Python：3.11+（本轮测试实际执行环境 Python 3.14.6）
 - UI：PySide6_Essentials 6.12.1 + shiboken6 6.12.1（技术栈未变）
 - 数据库：SQLite，结构版本 **6**（v3→v4→v5→v6 只增不改不删；v0 旧库逐级自动迁移，数据零丢失；v6 为 TP-016 外部任务快照/状态日志表+tasks 外部字段+两配置键）

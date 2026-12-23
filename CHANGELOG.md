@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## 0.1.9-INT1 集成候选版（2026-12-23）——TP-INT-001：R3 API 与 0.1.9 工作台集成修正
+
+集成分支 `feature/TP-INT-001-r3-ui003-integration`；将 `feature/TP-API-001-R3-hardening`（`e55b7934c3299045e48f7111e723c0e420381e63`）merge（`--no-ff`）入 UI-003 基线（`cb04d97405c4f03c92734bda9a1f9ea79e0b7d73`，起点 `06c8801b7fead45be4b4a06019e023fc14735dc7`），merge commit `796e21f468f1504a6b9d65575cee1e073e91a50b`（双父保留两条历史）。版本 `0.1.9-INT1`；**数据库 v6 零迁移**；未合并 main/develop，未改源分支，未 force push，未打 Tag；**待 ChatGPT 独立审核**。
+
+### 集成修复（合并后提交）
+- **fix(workbench)**（`df57a85`）：`WorkbenchService.get_stats()/get_system_states()` 今日统计改 `business_now()`（Asia/Shanghai）；`topbar._tick_time` 改 `business_now()` 并标注「（北京时间）」；`migrations._now_str` 改 `business_now_str()`；`dashboard` 统计时间文案改北京时间。**另修真实 UI 缺陷**：`dashboard_page._on_task_selected()` 末尾补 `_refresh_control_bar()`（选中任务后控制栏按钮沿用上一任务状态，待核验任务可能误显可用按钮）。两处测试夹具 `TODAY` 改 `business_now()`（夹具须与业务时区同口径，书面理由已写入注释，非放宽断言）。
+- **fix(security)**（`ae1c129`）：`repository.add_send_log()` 的 `detail` 落库前统一 `sanitize_text()`（兜底 Key 等凭据经 send_logs 进入事件流/导出；中文全角冒号文案不受影响）。
+- **docs(r3)**（`2eba947`）：修正 `docs/交付报告_TP-API-001-R3.md` §4「1创建中→pending」为「paused（状态待核验，非永久冻结）」，与代码 `REAL_STATUS_MAP[1]="paused"` 及《状态映射核对说明》一致；全仓无其他矛盾。1–7 逐项复核通过：3/7 在途落 paused 不可调度、4/5/6 终态不复活、未知/null fail closed。
+- **test(int)**（`46ca3d2`）：新增 `tests/test_tp_int001.py` **22 项**（R3 与 WorkbenchService 同载、双平台配置隔离与 Key 不出 UI/事件导出、UTC/Asia-Shanghai/LA 三时区子进程一致、状态映射权威表与终态防复活、空库四卡全零、筛选/详情/账簿、needs_review 无快捷重发、模拟发送标注）。
+
+### 合并冲突（2 处人工冲突，逐项分析未整目录覆盖）
+1. `taskpilot/config.py`：`APP_VERSION` 取 `0.1.9-INT1`（集成候选版）。
+2. `taskpilot/ui/pages/dashboard_page.py`：`_refresh_impl` 保留 UI-003 的 `WorkbenchService.get_stats()` 服务链，R3 旧 `repo.dashboard_stats` 直连链路在 UI 重写后已不存在、弃用；R3 业务时区意图由服务层 `business_now()` 吸收。
+3. `taskpilot/repository.py` 自动合并成功（R3 改动与 UI-003 新增 5 只读方法共存）。
+
+### 测试记录（真实执行）
+- 全量回归：**695 项 OK（0 失败 0 错误 0 跳过，299.667s）**＝R3 622＋UI-003 621−R2 570＋集成专项 22；原始日志 `docs/test_logs/full_regression_0.1.9-INT1.log`。
+- 集成专项 22 项 OK（6.999s，`docs/test_logs/special_0.1.9-INT1.log`）；compileall 无错误（`compileall_0.1.9-INT1.log`）。
+- windows 真实渲染冒烟 **SMOKE_OK 8 张截图**（`docs/ui_screenshots_0.1.9-INT1/`：空状态/任务详情/双平台状态/需人工核验/人工核验页/模拟模式/窄窗抽屉/最大化，合成虚构数据＋本机 mock_platform HTTP）。
+- 旧测试零删除/零跳过/零放宽；仅 2 处 `TODAY` 夹具适配（理由见集成测试报告第五节）。
+- 过程问题如实记录：冒烟暴露控制栏刷新缺陷（已修）、`test_key_not_in_event_export` 暴露落库脱敏缺口（已修）、`hnwb=同步异常` 为既有测试约定口径（非缺陷）。
+
+### 新增文档
+`docs/交付报告_TP-INT-001.md`、`docs/集成测试报告_TP-INT-001.md`、`docs/冲突处理说明_TP-INT-001.md`、`docs/文件修改清单_TP-INT-001.md`、`docs/已知问题与下一步建议_TP-INT-001.md`、四份 0.1.9-INT1 原始日志、8 张截图；README/STATE 升 0.1.9-INT1。
+
+### 如实记录的限制
+- hnwb 真实带 Key 联调未执行（旧 Key 已暴露禁用、轮换 Key 待安全渠道提供）；sxjob 本次无真实请求（仅 R2 历史只读验证）；真实企微发送仍为模拟；exactly-once 未实现。集成通过 ≠ 真实平台链路验收通过。
+
 ## 0.1.8-R1 开发测试版（2026-12-22）——TP-API-001-R1 真实平台只读 API 适配与职位消息生成
 
 基线：TP-API-001 收口 HEAD `ba0a312760fb302f0a3dd490d376f15fceb27030`（feature/TP-API-001-mock-platform-api，**待审核未合并**）。原分支增量开发，模拟平台与既有功能零重写。**零数据库迁移（沿用 v6）**：DPAPI 加密 Key/群映射缓存/职位消息模板均存既有 app_settings JSON 键。全量 **478 项 OK（132.471s）**＝337 基线＋57 模拟专项＋84 R1 专项（本地桩）。旧测试零删除/跳过/放宽（3 处断言按 R1 任务书 §二/§六 书面豁免）。**真实平台带 Key 验证未完成（OpenAPI JSON 与只读 Key 待用户提供），全部如实标注，未用桩结果冒充。**
