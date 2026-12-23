@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame
                                QTableWidget, QHeaderView, QTableWidgetItem, QLineEdit,
                                QComboBox, QPushButton, QCheckBox, QProgressBar,
                                QSplitter, QStackedWidget, QFileDialog, QMessageBox,
-                               QDialog, QTextEdit, QSizePolicy, QGridLayout)
+                               QDialog, QTextEdit, QSizePolicy, QGridLayout, QScrollArea)
 from PySide6.QtCore import Signal, Qt
 
 from ...models import task_display_name
@@ -266,14 +266,18 @@ class DashboardPage(QWidget):
         # 大号分数 + 百分比（参考图：居中 284 / 288  +  98.6%）
         score_row = QHBoxLayout()
         score_row.setAlignment(Qt.AlignCenter)
-        score_row.setSpacing(8)
+        score_row.setSpacing(12)
         self.progress_fraction = QLabel("0 / 0")
         self.progress_fraction.setObjectName("BigFraction")
         self.progress_fraction.setAlignment(Qt.AlignCenter)
+        self.progress_fraction.setMinimumWidth(80)
+        self.progress_fraction.setWordWrap(True)
         score_row.addWidget(self.progress_fraction)
         self.progress_percent = QLabel("0%")
         self.progress_percent.setObjectName("BigPercent")
         self.progress_percent.setAlignment(Qt.AlignCenter)
+        self.progress_percent.setMinimumWidth(60)
+        self.progress_percent.setWordWrap(True)
         score_row.addWidget(self.progress_percent)
         lay.addLayout(score_row)
         # 粗进度条
@@ -289,9 +293,9 @@ class DashboardPage(QWidget):
         self.progress_label.setWordWrap(True)
         self.progress_label.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.progress_label)
-        # 图例圆点行
+        # 图例圆点行（允许换行，防止最大化或窄窗口时裁切）
         legend = QHBoxLayout()
-        legend.setSpacing(12)
+        legend.setSpacing(8)
         legend.setAlignment(Qt.AlignCenter)
         self.count_labels = {}
         _legend_items = [
@@ -302,15 +306,21 @@ class DashboardPage(QWidget):
             ("review", "需核验", theme.WARNING),
         ]
         for key, text, color in _legend_items:
+            item_w = QWidget()
+            item_lay = QHBoxLayout(item_w)
+            item_lay.setContentsMargins(0, 0, 0, 0)
+            item_lay.setSpacing(4)
             dot = QWidget()
             dot.setObjectName("LegendDot")
-            dot.setStyleSheet(f"background: {color}; border-radius: 5px; "
-                              f"min-width: 10px; min-height: 10px; max-width: 10px; max-height: 10px;")
+            dot.setFixedSize(10, 10)
+            dot.setStyleSheet(f"background: {color}; border-radius: 5px;")
             lab = QLabel(f"{text} 0")
             lab.setObjectName("CardNote")
+            lab.setMinimumWidth(40)
             self.count_labels[key] = lab
-            legend.addWidget(dot)
-            legend.addWidget(lab)
+            item_lay.addWidget(dot)
+            item_lay.addWidget(lab)
+            legend.addWidget(item_w)
         legend.addStretch(1)
         lay.addLayout(legend)
         self.review_hint = hint("该任务存在需人工核验的执行记录：发送结果不确定，请到「人工核验」页处理；"

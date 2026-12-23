@@ -123,40 +123,48 @@ class SyncPage(QWidget):
         self.status_label.setObjectName("HintInfo")
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
-        bar = QHBoxLayout()
+        # 操作栏拆为两行，防止按钮过多挤压（D-003）
+        bar1 = QHBoxLayout()
         self.save_btn = None
         self.sync_btn = None
         self.clear_btn = None
         self.refresh_btn = None
         for label, slot, kind in [("保存配置", self.save_config, None),
                                   ("测试连接", self.test_connection, "secondary"),
-                                  ("手动同步（模拟）", self.manual_sync, None),
-                                  ("清空配置", self.clear_config, "danger"),
+                                  ("手动同步（模拟）", self.manual_sync, None)]:
+            b = QPushButton(label)
+            if kind:
+                b.setProperty("btnKind", kind)
+            b.clicked.connect(slot)
+            bar1.addWidget(b)
+            if label == "保存配置":
+                self.save_btn = b
+            elif label == "手动同步（模拟）":
+                self.sync_btn = b
+        bar1.addStretch(1)
+        layout.addLayout(bar1)
+        bar2 = QHBoxLayout()
+        for label, slot, kind in [("清空配置", self.clear_config, "danger"),
                                   ("刷新", self.refresh, "secondary")]:
             b = QPushButton(label)
             if kind:
                 b.setProperty("btnKind", kind)
             b.clicked.connect(slot)
-            bar.addWidget(b)
-            # TP-UI-002：防重复点击引用（保存/同步/清空操作期间禁用）
-            if label == "保存配置":
-                self.save_btn = b
-            elif label == "手动同步（模拟）":
-                self.sync_btn = b
-            elif label == "清空配置":
+            bar2.addWidget(b)
+            if label == "清空配置":
                 self.clear_btn = b
             elif label == "刷新":
                 self.refresh_btn = b
         self.auto_sync_button = win.auto_sync_button  # 既有暂停/恢复按钮移入本页
         self.auto_sync_button.setProperty("btnKind", "secondary")
-        bar.addWidget(self.auto_sync_button)
+        bar2.addWidget(self.auto_sync_button)
         # TP-API-001-R1：职位消息模板配置（集中管理，不硬编码在发送代码中）
         self.template_btn = QPushButton("职位消息模板…")
         self.template_btn.setProperty("btnKind", "secondary")
         self.template_btn.clicked.connect(self.edit_job_template)
-        bar.addWidget(self.template_btn)
-        bar.addStretch(1)
-        layout.addLayout(bar)
+        bar2.addWidget(self.template_btn)
+        bar2.addStretch(1)
+        layout.addLayout(bar2)
 
         log_card, log_lay = _card_frame("同步日志（外部状态变化与同步结果记录，来自数据库；不含 API Key）")
         self.log_table = QTableWidget(0, 6)
