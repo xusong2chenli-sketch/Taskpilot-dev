@@ -681,14 +681,33 @@ class DashboardPage(QWidget):
     # ---------------- 系统状态 / 控制栏 ----------------
 
     def _refresh_system(self):
-        states = self.win.workbench.get_system_states()
+        try:
+            states = self.win.workbench.get_system_states()
+        except Exception:
+            states = {}
+        # D-004：确保六格全部填充，不允许空白块
+        _default_labels = {
+            "node": "节点服务", "database": "数据库", "sync": "数据同步",
+            "scheduler": "任务调度", "sender": "发送引擎", "license": "软件授权",
+        }
         for key, (name, state) in self.system_labels.items():
             st = states.get(key) or {}
-            name.setText(st.get("label", key))
+            label = st.get("label") or _default_labels.get(key, key)
+            name.setText(label)
             ok = st.get("ok")
-            mark = "正常" if ok else ("未接入" if key in ("sender", "license") else "异常/未就绪")
-            state.setText(f"{mark} · {st.get('note', '')}")
-            state.setStyleSheet(f"color: {theme.SUCCESS if ok else theme.WARNING if key in ('sender', 'license') else theme.DANGER};")
+            note = st.get("note", "")
+            if ok is None:
+                # 服务未接入或未获取状态
+                mark = "未接入" if key in ("sender", "license") else "未获取"
+                state.setText(f"{mark}{(' · ' + note) if note else ''}")
+                state.setStyleSheet(f"color: {theme.WARNING}; font-size: 12px; font-weight: 500; background: transparent;")
+            elif ok:
+                state.setText(f"正常{(' · ' + note) if note else ''}")
+                state.setStyleSheet(f"color: {theme.SUCCESS}; font-size: 12px; font-weight: 500; background: transparent;")
+            else:
+                mark = "未接入" if key in ("sender", "license") else "异常"
+                state.setText(f"{mark}{(' · ' + note) if note else ''}")
+                state.setStyleSheet(f"color: {theme.DANGER}; font-size: 12px; font-weight: 500; background: transparent;")
 
     def _refresh_control_bar(self):
         node = self.win.node_service.get_node()

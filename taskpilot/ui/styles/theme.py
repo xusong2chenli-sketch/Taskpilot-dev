@@ -12,7 +12,7 @@ SIDEBAR_BG_TOP = "#133C8B"
 SIDEBAR_BG_BOTTOM = "#0A1E52"
 SIDEBAR_ACTIVE = "#3B82F6"       # 选中项高亮底（参考图亮蓝）
 SIDEBAR_TEXT = "#C6D4F0"         # 导航文字
-SIDEBAR_TEXT_DIM = "#7E8CA8"     # 分区标题/次要
+SIDEBAR_TEXT_DIM = "#A0ADCA"     # 分区标题/次要（D-007：提升对比度至 WCAG AA 4.5:1+）
 SIDEBAR_ACCENT = "#5B8DEF"       # 选中高亮条
 
 # 主色与状态色
