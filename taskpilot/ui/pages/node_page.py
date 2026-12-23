@@ -8,7 +8,32 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
                                QTableWidget, QHeaderView, QTableWidgetItem)
 
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
+from ..components.page_header import PageHeader
 from ..styles import theme
+
+
+def _card_frame(title_text):
+    frame = QFrame()
+    frame.setObjectName("Card")
+    outer = QVBoxLayout(frame)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    header = QFrame()
+    header.setObjectName("CardBlueHeader")
+    header.setFixedHeight(36)
+    hl = QHBoxLayout(header)
+    hl.setContentsMargins(14, 0, 14, 0)
+    title = QLabel(title_text)
+    title.setObjectName("CardHeaderWhite")
+    hl.addWidget(title)
+    outer.addWidget(header)
+    body = QWidget()
+    body.setObjectName("CardBody")
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(12, 10, 12, 10)
+    lay.setSpacing(6)
+    outer.addWidget(body, 1)
+    return frame, lay
 
 
 class NodePage(QWidget):
@@ -16,25 +41,18 @@ class NodePage(QWidget):
         super().__init__()
         self.win = win
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(16, 12, 16, 8)
         layout.setSpacing(theme.SPACING)
-        title = QLabel("节点设置")
-        title.setObjectName("PageTitle")
-        layout.addWidget(title)
-        subtitle = QLabel("单机单节点 · 一台电脑只允许配置一个节点 wxid")
-        subtitle.setObjectName("PageSubtitle")
-        layout.addWidget(subtitle)
+        header = PageHeader("节点设置", "单机单节点 · 一台电脑只允许配置一个节点 wxid")
+        layout.addWidget(header)
         layout.addWidget(hint("任务 wxid 必须与本机节点 wxid 完全一致（去除首尾空格后精确匹配，区分大小写）才会被接收和执行。"
                               "空 wxid、未配置节点、待确认节点一律禁止执行。修改节点期间禁止启动新的发送，"
                               "在途发送受保护机制约束（不会因等待超时被强制终止）。", "warn"))
-        self.info_frame = QFrame()
-        self.info_frame.setObjectName("Card")
-        fl = QVBoxLayout(self.info_frame)
-        fl.setContentsMargins(16, 12, 16, 12)
+        info_card, fl = _card_frame("节点信息")
         self.info_label = QLabel()
         self.info_label.setWordWrap(True)
         fl.addWidget(self.info_label)
-        layout.addWidget(self.info_frame)
+        layout.addWidget(info_card)
         bar = QHBoxLayout()
         config_btn = QPushButton("配置 / 修改节点")
         config_btn.clicked.connect(self.open_config)
@@ -49,17 +67,16 @@ class NodePage(QWidget):
                               "修改后与新节点不匹配的未完成任务将停止执行（历史记录保留不删除）。"
                               "本页面不提供第二个节点的任何配置入口。", "info"))
         # TP-UI-002-07：节点变更记录（NodeService.change_log，最近 50 条，最新在前）
-        lt = QLabel("节点变更记录（最近 50 条，最新在前；来自服务层操作日志）")
-        lt.setObjectName("CardTitle")
-        layout.addWidget(lt)
+        log_card, log_lay = _card_frame("节点变更记录（最近 50 条，最新在前；来自服务层操作日志）")
         self.log_table = QTableWidget(0, 6)
         self.log_table.setHorizontalHeaderLabels(["时间", "操作", "原wxid", "新wxid", "结果", "说明"])
         self.log_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.log_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.log_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
-        layout.addWidget(self.log_table, 1)
+        log_lay.addWidget(self.log_table, 1)
         self.log_empty = empty_label("暂无节点变更记录")
-        layout.addWidget(self.log_empty)
+        log_lay.addWidget(self.log_empty)
+        layout.addWidget(log_card, 1)
 
     def refresh(self):
         try:

@@ -4,11 +4,36 @@
 不得显示虚假的已授权结果。激活码输入/设备绑定/有效期/离线授权/服务器连接
 均为预留展示，控件禁用并附说明。
 """
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton, QLineEdit,
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
                                QFormLayout, QFrame)
 
 from ..components.feedback import hint
+from ..components.page_header import PageHeader
 from ..styles import theme
+
+
+def _card_frame(title_text):
+    frame = QFrame()
+    frame.setObjectName("Card")
+    outer = QVBoxLayout(frame)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    header = QFrame()
+    header.setObjectName("CardBlueHeader")
+    header.setFixedHeight(36)
+    hl = QHBoxLayout(header)
+    hl.setContentsMargins(14, 0, 14, 0)
+    title = QLabel(title_text)
+    title.setObjectName("CardHeaderWhite")
+    hl.addWidget(title)
+    outer.addWidget(header)
+    body = QWidget()
+    body.setObjectName("CardBody")
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(12, 10, 12, 10)
+    lay.setSpacing(6)
+    outer.addWidget(body, 1)
+    return frame, lay
 
 
 class LicensePage(QWidget):
@@ -16,20 +41,15 @@ class LicensePage(QWidget):
         super().__init__()
         self.win = win
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(16, 12, 16, 8)
         layout.setSpacing(theme.SPACING)
-        title = QLabel("软件授权")
-        title.setObjectName("PageTitle")
-        layout.addWidget(title)
-        subtitle = QLabel("授权管理（预留） · 当前为开发测试状态，未接入授权服务器")
-        subtitle.setObjectName("PageSubtitle")
-        layout.addWidget(subtitle)
+        header = PageHeader("软件授权", "授权管理（预留） · 当前为开发测试状态，未接入授权服务器")
+        layout.addWidget(header)
         layout.addWidget(hint("一机一码授权服务器、离线 7 天授权、防时间回拨等功能尚未实现（后续阶段开发）。"
                               "本页面不显示任何虚假的已授权结果；当前版本以开发测试模式运行。", "warn"))
-        frame = QFrame()
-        frame.setObjectName("Card")
-        form = QFormLayout(frame)
-        form.setContentsMargins(16, 12, 16, 12)
+        card, cl = _card_frame("授权状态")
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
         self.status_label = QLabel("开发测试状态（未授权验证，功能不受授权限制影响仅限开发测试用途）")
         form.addRow("授权状态", self.status_label)
         self.code_input = QLineEdit()
@@ -43,7 +63,8 @@ class LicensePage(QWidget):
             lab = QLabel(text)
             lab.setEnabled(False)
             form.addRow(label, lab)
-        layout.addWidget(frame)
+        cl.addLayout(form)
+        layout.addWidget(card)
         activate = QPushButton("激活（尚未实现）")
         activate.setEnabled(False)
         activate.setToolTip("授权服务器尚未开发，激活功能将在后续阶段实现")

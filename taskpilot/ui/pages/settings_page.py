@@ -13,7 +13,33 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushB
 from ...config import APP_VERSION, DATA_DIR
 from ...migrations import SCHEMA_VERSION
 from ..components.feedback import hint
+from ..components.page_header import PageHeader
 from ..styles import theme
+
+
+def _card_frame(title_text):
+    frame = QFrame()
+    frame.setObjectName("Card")
+    outer = QVBoxLayout(frame)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    header = QFrame()
+    header.setObjectName("CardBlueHeader")
+    header.setFixedHeight(36)
+    hl = QHBoxLayout(header)
+    hl.setContentsMargins(14, 0, 14, 0)
+    title = QLabel(title_text)
+    title.setObjectName("CardHeaderWhite")
+    hl.addWidget(title)
+    outer.addWidget(header)
+    body = QWidget()
+    body.setObjectName("CardBody")
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(12, 10, 12, 10)
+    lay.setSpacing(6)
+    outer.addWidget(body, 1)
+    return frame, lay
+
 
 UI_SETTINGS_KEY = "ui_settings"
 # 默认 exit：关闭即走既有安全关闭流程（等待后台收尾，不强制终止）；
@@ -67,19 +93,15 @@ class SettingsPage(QWidget):
         super().__init__()
         self.win = win
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(16, 12, 16, 8)
         layout.setSpacing(theme.SPACING)
-        title = QLabel("系统设置")
-        title.setObjectName("PageTitle")
-        layout.addWidget(title)
-        subtitle = QLabel("窗口行为 · 同步与重试 · 日志与数据库状态")
-        subtitle.setObjectName("PageSubtitle")
-        layout.addWidget(subtitle)
+        header = PageHeader("系统设置", "窗口行为 · 同步与重试 · 日志与数据库状态")
+        layout.addWidget(header)
 
-        frame = QFrame()
-        frame.setObjectName("Card")
-        form = QFormLayout(frame)
-        form.setContentsMargins(16, 12, 16, 12)
+        # 窗口行为设置卡片
+        card1, card1_lay = _card_frame("窗口行为设置")
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
         self.startup_check = QCheckBox("开机启动（尚未实现，禁用）")
         self.startup_check.setEnabled(False)
         self.startup_check.setToolTip("开机自启动将在后续阶段实现（需要注册表/启动项写入，本轮不开发）")
@@ -95,7 +117,8 @@ class SettingsPage(QWidget):
         self.update_check.setEnabled(False)
         self.update_check.setToolTip("更新服务器尚未开发，检查更新将在后续阶段实现")
         form.addRow("检查更新", self.update_check)
-        layout.addWidget(frame)
+        card1_lay.addLayout(form)
+        layout.addWidget(card1)
 
         bar = QHBoxLayout()
         save = QPushButton("保存窗口设置")
@@ -112,14 +135,12 @@ class SettingsPage(QWidget):
         bar.addStretch(1)
         layout.addLayout(bar)
 
-        info_frame = QFrame()
-        info_frame.setObjectName("Card")
-        il = QVBoxLayout(info_frame)
-        il.setContentsMargins(16, 12, 16, 12)
+        # 数据库状态卡片
+        card2, il = _card_frame("数据库状态")
         self.db_label = QLabel()
         self.db_label.setWordWrap(True)
         il.addWidget(self.db_label)
-        layout.addWidget(info_frame)
+        layout.addWidget(card2)
         layout.addWidget(hint("关闭窗口行为说明：选择「最小化到托盘」后，点击关闭按钮程序转入系统托盘继续运行"
                               "（后台调度/同步不中断）；选择「退出」则走安全关闭流程（等待后台任务收尾，不强制终止）。"
                               "托盘图标双击可恢复窗口，右键菜单可退出。默认关闭行为为「退出」（走安全关闭流程）。", "info"))

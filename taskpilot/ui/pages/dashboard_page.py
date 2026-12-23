@@ -1,9 +1,10 @@
-"""工作台（TP-UI-003 任务书 §3/§11 用户确认视觉稿）。
+"""工作台（TP-UI-STD-002 视觉重构）。
 
-六区布局：顶部统计卡（今日任务/执行成功/执行失败/待执行）｜中央左侧任务列表
-（搜索/状态筛选/平台筛选/刷新/选择联动）｜右侧执行进度卡＋内容账簿｜
-左下运行日志卡（级别筛选/刷新/自动滚动/导出/清空需确认且遵循留存策略）｜
-右下系统运行状态卡（六项真实状态）｜底部固定控制栏（真实服务，未实现禁用说明）。
+六区布局：顶部统计卡（今日任务/执行成功/执行失败/待执行，带彩色图标块）｜
+中央左侧任务列表（搜索/状态筛选/平台筛选/刷新/选择联动）｜右侧执行进度卡
+＋内容账簿｜左下运行日志卡（级别筛选/刷新/自动滚动/导出/清空需确认且遵循留存
+策略）｜右下系统运行状态卡（2×3 六宫格真实状态）｜底部固定控制栏（真实服务，
+未实现禁用说明）。
 
 数据全部来自 WorkbenchService/既有 Service 真实查询；空数据显示 0/空状态；
 模拟发送明确标注；needs_review 突出「需人工核验」，不提供快捷重发。
@@ -12,7 +13,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame
                                QTableWidget, QHeaderView, QTableWidgetItem, QLineEdit,
                                QComboBox, QPushButton, QCheckBox, QProgressBar,
                                QSplitter, QStackedWidget, QFileDialog, QMessageBox,
-                               QDialog, QTextEdit, QSizePolicy)
+                               QDialog, QTextEdit, QSizePolicy, QGridLayout)
 from PySide6.QtCore import Signal, Qt
 
 from ...models import task_display_name
@@ -21,6 +22,7 @@ from ...repository import platform_of_external_id
 from ..components.status_card import StatusCard
 from ..components.status_badge import status_label, STATUS_LABELS
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
+from ..components.page_header import PageHeader
 from ..styles import theme
 
 PLATFORM_FILTER_LABELS = [("全部来源", ""), ("hnwb.net", "hnwb"), ("sxjob.net", "sxjob"),
@@ -109,19 +111,22 @@ class DashboardPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 8)
         layout.setSpacing(theme.SPACING)
-        # §4/§6-11 响应式：本页允许收缩到窄窗（否则各卡最小尺寸之和撑大主窗口，
-        # 窗口无法缩到 1000px 以下，窄窗抽屉模式永远不触发）。
-        # 分栏内部滚动/抽屉切换保证内容可读，不依赖窗口最小尺寸兜底。
+        # 响应式：本页允许收缩到窄窗，分栏内部滚动/抽屉切换保证内容可读。
         layout.setSizeConstraint(QVBoxLayout.SetNoConstraint)
 
-        # ---- 顶部统计区：四张横向卡片（§11，真实查询，空库为 0） ----
+        # ---- 顶部统计区：四张横向卡片（带彩色图标块，真实查询，空库为 0） ----
         cards = QHBoxLayout()
         cards.setSpacing(theme.SPACING)
-        self.card_today = StatusCard("今日任务", "口径：计划时间为今日的任务数")
-        self.card_success = StatusCard("执行成功", "口径：今日任务中已成功（含模拟发送）")
-        self.card_failed = StatusCard("执行失败", "口径：今日任务中执行失败")
-        self.card_waiting = StatusCard("待执行", "口径：今日任务中待发送/等待重试")
-        for card in (self.card_today, self.card_success, self.card_failed, self.card_waiting):
+        self.card_today = StatusCard("今日任务", "口径：计划时间为今日的任务数",
+                                     icon_text="📋", icon_kind="primary")
+        self.card_success = StatusCard("执行成功", "口径：今日任务中已成功（含模拟发送）",
+                                       icon_text="✓", icon_kind="success")
+        self.card_failed = StatusCard("执行失败", "口径：今日任务中执行失败",
+                                      icon_text="✕", icon_kind="danger")
+        self.card_waiting = StatusCard("待执行", "口径：今日任务中待发送/等待重试",
+                                       icon_text="⏳", icon_kind="warning")
+        self._stat_cards = [self.card_today, self.card_success, self.card_failed, self.card_waiting]
+        for card in self._stat_cards:
             cards.addWidget(card)
         layout.addLayout(cards)
         self.extra_stats = QLabel()
@@ -131,7 +136,6 @@ class DashboardPage(QWidget):
         # ---- 主内容区：左列（任务列表＋运行日志）/ 右列（进度＋账簿＋系统状态） ----
         self.main_split = QSplitter(Qt.Horizontal)
         self.main_split.setChildrenCollapsible(False)
-        # 分栏不向页面传播子卡最小尺寸（窄窗时由抽屉接管，宽窗内部滚动）
         self.main_split.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -152,7 +156,7 @@ class DashboardPage(QWidget):
         self.main_split.setStretchFactor(1, 2)
         self.main_split.setSizes([620, 420])
 
-        # 窄窗模式：右列切换为标签页抽屉（§4/§11 响应式，不挤压到不可读）
+        # 窄窗模式：右列切换为标签页抽屉
         self.narrow_tabs = QStackedWidget()
         self.narrow_tabs.setVisible(False)
         self.narrow_tabs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
@@ -171,26 +175,40 @@ class DashboardPage(QWidget):
         self._narrow_bar_widget.setLayout(narrow_bar)
         self._narrow_bar_widget.setVisible(False)
         self._narrow_mode = False
-        # 注意：_task_card/_progress_card 等已由 _build_*_card 赋值，此处不得重置
         layout.addWidget(self._narrow_bar_widget)
         layout.addWidget(self.main_split, 1)
         layout.addWidget(self.narrow_tabs, 1)
 
-        # ---- 底部固定控制栏（§11：节点状态左/主操作居中/辅助右） ----
+        # ---- 底部固定控制栏（节点状态左/主操作居中/辅助右） ----
         layout.addWidget(self._build_control_bar())
-        self._narrow_threshold = 1000
+        self._narrow_threshold = 1100
 
     # ---------------- 区域构建 ----------------
 
     def _card_frame(self, title_text):
+        """TP-UI-STD-002：蓝底白字标题栏 + CARD_BG 内容区。"""
         frame = QFrame()
         frame.setObjectName("Card")
-        lay = QVBoxLayout(frame)
+        outer = QVBoxLayout(frame)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        # 蓝色标题栏
+        header = QFrame()
+        header.setObjectName("CardBlueHeader")
+        header.setFixedHeight(36)
+        hl = QHBoxLayout(header)
+        hl.setContentsMargins(14, 0, 14, 0)
+        title = QLabel(title_text)
+        title.setObjectName("CardHeaderWhite")
+        hl.addWidget(title)
+        outer.addWidget(header)
+        # 内容区
+        body = QWidget()
+        body.setObjectName("CardBody")
+        lay = QVBoxLayout(body)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(6)
-        title = QLabel(title_text)
-        title.setObjectName("CardTitle")
-        lay.addWidget(title)
+        outer.addWidget(body, 1)
         return frame, lay
 
     def _build_task_card(self):
@@ -335,20 +353,29 @@ class DashboardPage(QWidget):
         return frame
 
     def _build_system_card(self):
+        """TP-UI-STD-002：2×3 六宫格系统运行状态。"""
         frame, lay = self._card_frame("系统运行状态（真实服务状态）")
         self._system_card = frame
         self.system_labels = {}
-        for key in ("node", "database", "sync", "scheduler", "sender", "license"):
-            row = QHBoxLayout()
-            row.setSpacing(6)
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        keys = ("node", "database", "sync", "scheduler", "sender", "license")
+        for idx, key in enumerate(keys):
+            row_i, col_i = divmod(idx, 3)
             name = QLabel()
-            name.setMinimumWidth(96)
+            name.setMinimumWidth(72)
+            name.setObjectName("SystemName")
             state = QLabel()
             state.setWordWrap(True)
-            row.addWidget(name)
-            row.addWidget(state, 1)
-            lay.addLayout(row)
+            state.setObjectName("SystemState")
+            cell = QHBoxLayout()
+            cell.setSpacing(6)
+            cell.addWidget(name)
+            cell.addWidget(state, 1)
+            grid.addLayout(cell, row_i, col_i)
             self.system_labels[key] = (name, state)
+        self._system_grid = grid
+        lay.addLayout(grid)
         return frame
 
     def _build_control_bar(self):
@@ -396,7 +423,7 @@ class DashboardPage(QWidget):
 
     def _refresh_impl(self):
         wb = self.win.workbench
-        stats = wb.get_stats()  # TP-INT-001：保留 UI-003 服务链；R3 业务时区在 WorkbenchService 内统一（Asia/Shanghai）
+        stats = wb.get_stats()
         self.card_today.set_value(stats["today_total"])
         self.card_success.set_value(stats["today_success"], color=theme.SUCCESS)
         self.card_failed.set_value(stats["today_failed"], color=theme.DANGER)
@@ -471,8 +498,7 @@ class DashboardPage(QWidget):
             self._show_detail(self.win.workbench.get_task_detail(tid))
         except Exception as exc:
             report_error(self, "任务详情加载失败", exc)
-        # TP-INT-001：选中任务后即时按新任务状态重算控制栏按钮（暂停/继续/停止），
-        # 否则按钮启用集停留在上一次刷新时的任务状态（待核验任务可能误显可用按钮）。
+        # 选中任务后即时按新任务状态重算控制栏按钮
         self._refresh_control_bar()
 
     def _show_detail(self, detail):
@@ -563,7 +589,7 @@ class DashboardPage(QWidget):
                     self.log_table.setItem(i, j, item)
             sync_table_empty(self.log_table, self.log_empty, len(events))
             if self.auto_scroll_check.isChecked() and events:
-                self.log_table.scrollToTop()  # 时间倒序：最新事件在顶部
+                self.log_table.scrollToTop()
         except Exception as exc:
             report_error(self, "运行日志加载失败", exc)
 
@@ -715,8 +741,6 @@ class DashboardPage(QWidget):
                 old = self.narrow_tabs.widget(0)
                 self.narrow_tabs.removeWidget(old)
                 if old is not self._task_card:
-                    # 旧抽屉容器页：卡片先显式解除父子关系再释放容器，
-                    # 防止隐藏容器 deleteLater 连带销毁仍被引用的卡片
                     for card in (self._progress_card, self._ledger_card, self._system_card,
                                  self._log_card):
                         if card.parentWidget() is old:

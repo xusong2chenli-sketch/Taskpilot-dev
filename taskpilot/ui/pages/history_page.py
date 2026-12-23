@@ -3,10 +3,36 @@
 支持查询与筛选；全部为模拟发送记录（明确标注）。执行记录详情复用既有 ExecutionLogDialog。
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-                               QLineEdit, QComboBox, QTableWidget, QHeaderView, QTableWidgetItem, QMessageBox)
+                               QLineEdit, QComboBox, QTableWidget, QHeaderView, QTableWidgetItem, QMessageBox, QFrame)
 
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
+from ..components.page_header import PageHeader
 from ..styles import theme
+
+
+def _card_frame(title_text):
+    """TP-UI-STD-002：蓝底白字标题栏 + CARD_BG 内容区。"""
+    frame = QFrame()
+    frame.setObjectName("Card")
+    outer = QVBoxLayout(frame)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    header = QFrame()
+    header.setObjectName("CardBlueHeader")
+    header.setFixedHeight(36)
+    hl = QHBoxLayout(header)
+    hl.setContentsMargins(14, 0, 14, 0)
+    title = QLabel(title_text)
+    title.setObjectName("CardHeaderWhite")
+    hl.addWidget(title)
+    outer.addWidget(header)
+    body = QWidget()
+    body.setObjectName("CardBody")
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(12, 10, 12, 10)
+    lay.setSpacing(6)
+    outer.addWidget(body, 1)
+    return frame, lay
 
 
 class HistoryPage(QWidget):
@@ -14,16 +40,13 @@ class HistoryPage(QWidget):
         super().__init__()
         self.win = win
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(16, 12, 16, 8)
         layout.setSpacing(theme.SPACING)
-        title = QLabel("发送记录")
-        title.setObjectName("PageTitle")
-        layout.addWidget(title)
-        subtitle = QLabel("发送日志查询 · 当前全部为模拟发送记录（未真实发送企业微信消息）")
-        subtitle.setObjectName("PageSubtitle")
-        layout.addWidget(subtitle)
+        header = PageHeader("发送记录", "发送日志查询 · 当前全部为模拟发送记录（未真实发送企业微信消息）")
+        layout.addWidget(header)
         layout.addWidget(hint("所有记录均为模拟发送结果；「执行记录编号」关联唯一执行记录（幂等防重）。"
                               "真实发送功能尚未实现。", "warn"))
+        card, cl = _card_frame("发送记录列表")
         bar = QHBoxLayout()
         bar.addWidget(QLabel("关键词"))
         self.search = QLineEdit()
@@ -45,12 +68,11 @@ class HistoryPage(QWidget):
         detail.setProperty("btnKind", "secondary")
         detail.clicked.connect(self.show_execution)
         bar.addWidget(detail)
-        # TP-UI-002-05：支持查看对应任务详情（只读，走主窗口统一入口）
         task_detail = QPushButton("查看任务详情")
         task_detail.setProperty("btnKind", "secondary")
         task_detail.clicked.connect(self.show_task_detail)
         bar.addWidget(task_detail)
-        layout.addLayout(bar)
+        cl.addLayout(bar)
         self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(["日志ID", "任务编号", "群名称", "消息摘要", "发送时间",
                                               "执行结果", "详情/错误原因", "执行记录编号"])
@@ -58,7 +80,8 @@ class HistoryPage(QWidget):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.doubleClicked.connect(lambda _=None: self.show_task_detail())
         self.table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
-        layout.addWidget(self.table, 1)
+        cl.addWidget(self.table, 1)
+        layout.addWidget(card, 1)
         self.empty = empty_label("暂无发送记录")
         layout.addWidget(self.empty)
 

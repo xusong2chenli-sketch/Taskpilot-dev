@@ -11,11 +11,37 @@
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QLineEdit, QCheckBox, QFormLayout, QTableWidget, QHeaderView,
-                               QTableWidgetItem, QMessageBox, QAbstractItemView, QComboBox)
+                               QTableWidgetItem, QMessageBox, QAbstractItemView, QComboBox, QFrame)
 
 from ...services.api_config_service import PLATFORM_HNWB, PLATFORM_SXJOB, PLATFORM_LABELS
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
+from ..components.page_header import PageHeader
 from ..styles import theme
+
+
+def _card_frame(title_text):
+    frame = QFrame()
+    frame.setObjectName("Card")
+    outer = QVBoxLayout(frame)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    header = QFrame()
+    header.setObjectName("CardBlueHeader")
+    header.setFixedHeight(36)
+    hl = QHBoxLayout(header)
+    hl.setContentsMargins(14, 0, 14, 0)
+    title = QLabel(title_text)
+    title.setObjectName("CardHeaderWhite")
+    hl.addWidget(title)
+    outer.addWidget(header)
+    body = QWidget()
+    body.setObjectName("CardBody")
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(12, 10, 12, 10)
+    lay.setSpacing(6)
+    outer.addWidget(body, 1)
+    return frame, lay
+
 
 LOG_DISPLAY_LIMIT = 50  # 操作记录展示条数（服务层留存上限 200 条）
 
@@ -26,14 +52,10 @@ class GroupPage(QWidget):
         self.win = win
         self._busy = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(16, 12, 16, 8)
         layout.setSpacing(theme.SPACING)
-        title = QLabel("群配置管理")
-        title.setObjectName("PageTitle")
-        layout.addWidget(title)
-        subtitle = QLabel("API 任务群配置 · 外部群名与实际企微群名严格区分")
-        subtitle.setObjectName("PageSubtitle")
-        layout.addWidget(subtitle)
+        header = PageHeader("群配置管理", "API 任务群配置 · 外部群名与实际企微群名严格区分")
+        layout.addWidget(header)
         layout.addWidget(hint("外部平台原始群名称 ≠ TaskPilot 的 API 任务群配置 ≠ 实际企业微信群名称："
                               "导入时原始群名原样保留；只有本页明确维护的映射规则才会把外部群名"
                               "对应到实际企微群名，没有规则时程序不会自动把三者当作同一个群。"
@@ -63,9 +85,7 @@ class GroupPage(QWidget):
         bar.addStretch(1)
         layout.addLayout(bar)
 
-        mt = QLabel("群映射关系（外部平台群名称 → 本机企微实际群名称）")
-        mt.setObjectName("CardTitle")
-        layout.addWidget(mt)
+        mt_card, mt_lay = _card_frame("群映射关系（外部平台群名称 → 本机企微实际群名称）")
         edit_bar = QHBoxLayout()
         self.mapping_external = QLineEdit()
         self.mapping_external.setPlaceholderText("外部平台群名称（映射键）")
@@ -84,7 +104,7 @@ class GroupPage(QWidget):
         edit_bar.addWidget(self.add_btn)
         edit_bar.addWidget(self.update_btn)
         edit_bar.addWidget(self.delete_btn)
-        layout.addLayout(edit_bar)
+        mt_lay.addLayout(edit_bar)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["外部平台群名称", "本机企微实际群名称", "映射状态"])
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -92,13 +112,14 @@ class GroupPage(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.itemSelectionChanged.connect(self._on_mapping_selected)
         self.table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
-        layout.addWidget(self.table, 1)
+        mt_lay.addWidget(self.table, 1)
         self.empty = empty_label("暂无映射规则：未确认映射前，外部群名不会被当作实际企微群名使用")
-        layout.addWidget(self.empty)
+        mt_lay.addWidget(self.empty)
+        layout.addWidget(mt_card, 1)
 
         # ---- TP-API-001-R1：外部群标识映射（chat_id → 实际企微群名） ----
         ext_title = QLabel("外部群标识映射（chat_id / to_wxids → 本机企微实际群名称，TP-API-001-R1）")
-        ext_title.setObjectName("CardTitle")
+        ext_title.setObjectName("PageSubtitle")
         layout.addWidget(ext_title)
         layout.addWidget(hint("真实平台任务的目标群标识（to_wxids 中的 chat_id）与本机企微群标识"
                               "不是同一体系，不能直接认定相同：只有在本区人工确认的映射才会生效，"
@@ -162,7 +183,7 @@ class GroupPage(QWidget):
         layout.addWidget(self.ext_empty)
 
         lt = QLabel("配置变更操作记录（最近 50 条，新→旧；默认群名/启停/映射增删改均记录）")
-        lt.setObjectName("CardTitle")
+        lt.setObjectName("PageSubtitle")
         layout.addWidget(lt)
         self.log_table = QTableWidget(0, 5)
         self.log_table.setHorizontalHeaderLabels(["时间", "操作", "对象", "变更前", "变更后"])

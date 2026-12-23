@@ -12,7 +12,7 @@ TP-API-001-R2（用户要求1/2/8）：平台切换（hnwb / sxjob）分别配�
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QLineEdit, QCheckBox, QSpinBox, QFormLayout, QTableWidget, QHeaderView,
-                               QTableWidgetItem, QMessageBox, QComboBox, QDialog, QTextEdit)
+                               QTableWidgetItem, QMessageBox, QComboBox, QDialog, QTextEdit, QFrame)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItemModel
 
@@ -20,7 +20,32 @@ from ...services.settings_service import MIN_SYNC_INTERVAL, MAX_SYNC_INTERVAL
 from ...services.api_config_service import (mask_api_key, MODE_MOCK, MODE_REAL,
                                             PLATFORM_HNWB, PLATFORM_SXJOB, PLATFORM_LABELS)
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
+from ..components.page_header import PageHeader
 from ..styles import theme
+
+
+def _card_frame(title_text):
+    frame = QFrame()
+    frame.setObjectName("Card")
+    outer = QVBoxLayout(frame)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    header = QFrame()
+    header.setObjectName("CardBlueHeader")
+    header.setFixedHeight(36)
+    hl = QHBoxLayout(header)
+    hl.setContentsMargins(14, 0, 14, 0)
+    title = QLabel(title_text)
+    title.setObjectName("CardHeaderWhite")
+    hl.addWidget(title)
+    outer.addWidget(header)
+    body = QWidget()
+    body.setObjectName("CardBody")
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(12, 10, 12, 10)
+    lay.setSpacing(6)
+    outer.addWidget(body, 1)
+    return frame, lay
 
 
 class SyncPage(QWidget):
@@ -28,14 +53,11 @@ class SyncPage(QWidget):
         super().__init__()
         self.win = win
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(16, 12, 16, 8)
         layout.setSpacing(theme.SPACING)
-        title = QLabel("平台数据同步")
-        title.setObjectName("PageTitle")
-        layout.addWidget(title)
-        self.subtitle = QLabel("外部平台 API 配置与同步 · 当前为模拟数据源（Mock），未连接外部平台")
-        self.subtitle.setObjectName("PageSubtitle")
-        layout.addWidget(self.subtitle)
+        header = PageHeader("平台数据同步", "外部平台 API 配置与同步 · 当前为模拟数据源（Mock），未连接外部平台")
+        self.subtitle = header.subtitle_label
+        layout.addWidget(header)
         layout.addWidget(hint("hnwb.net 支持模拟平台与真实平台只读模式；sxjob.net 仅真实只读（职位列表 /job/list）。"
                               "真实模式本阶段仅读取数据，不发送、不回写、不修改平台任务。"
                               "API Key 以密码形式显示、保存后掩码展示，不会写入日志；"
@@ -136,17 +158,16 @@ class SyncPage(QWidget):
         bar.addStretch(1)
         layout.addLayout(bar)
 
-        lt = QLabel("同步日志（外部状态变化与同步结果记录，来自数据库；不含 API Key）")
-        lt.setObjectName("CardTitle")
-        layout.addWidget(lt)
+        log_card, log_lay = _card_frame("同步日志（外部状态变化与同步结果记录，来自数据库；不含 API Key）")
         self.log_table = QTableWidget(0, 6)
         self.log_table.setHorizontalHeaderLabels(["时间", "任务ID", "外部任务编号", "来源",
                                                   "状态变化", "原因/说明"])
         self.log_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.log_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
-        layout.addWidget(self.log_table, 1)
+        log_lay.addWidget(self.log_table, 1)
         self.empty = empty_label("暂无同步日志：执行手动同步或等待自动同步后产生记录")
-        layout.addWidget(self.empty)
+        log_lay.addWidget(self.empty)
+        layout.addWidget(log_card, 1)
 
     # ---- TP-API-001-R2：平台切换（配置/状态/错误互相独立） ----
     def _platform(self):

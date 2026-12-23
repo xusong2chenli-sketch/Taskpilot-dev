@@ -540,7 +540,9 @@ class MainWindow(QMainWindow):
         self._sync_adapter_sigs={PLATFORM_SXJOB:self._sync_adapter_signature(PLATFORM_SXJOB)}
         self._last_sync_summary="尚未同步"; self._last_schedule_summary="尚未运行"
         self._manual_sync_pending=False
-        self.setWindowTitle(f"TaskPilot - 开发测试版 {APP_VERSION}"); self.resize(1280,800)
+        self.setWindowTitle(f"TaskPilot - 开发测试版 {APP_VERSION}")
+        self.resize(1440, 960)
+        self.setMinimumSize(1120, 760)
         apply_theme(self)  # TP-UI-001：统一主题（styles/theme.py 唯一来源）
         # ---- 既有控件：属性/信号保持兼容，由对应页面组装布局 ----
         self.auto_sync_button=QPushButton(); self.auto_sync_button.clicked.connect(self.toggle_auto_sync)
@@ -583,6 +585,8 @@ class MainWindow(QMainWindow):
         workspace=QWidget(); workspace.setObjectName("Workspace")
         wl=QVBoxLayout(workspace); wl.setContentsMargins(0,0,0,0); wl.setSpacing(0)
         wl.addWidget(self.topbar); wl.addWidget(self.stack,1)
+        # TP-UI-STD-002：底部固定操作栏（6 按钮全显，工作台底部控制栏同步复用）
+        self._build_bottom_bar(wl)
         root.addWidget(workspace,1)
         self._init_tray()
         self.stack.setCurrentWidget(self.dashboard_page); self.sidebar.set_current("dashboard")
@@ -670,6 +674,7 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage("节点未配置：请先在「节点配置」中设置本机唯一节点 wxid（配置前不执行任务）")
         self._refresh_topbar()
+        self._refresh_bottom_bar()
     def _check_node_on_startup(self):
         """启动检查：未配置/待确认弹提示引导配置（不阻塞窗口，调度入口已门控）。"""
         node=self.node_service.get_node()
@@ -869,6 +874,92 @@ class MainWindow(QMainWindow):
     def open_task_group(self):
         """0.1.6：API 任务群配置入口。"""
         TaskGroupDialog(self,self.task_group).exec()
+
+    # ---- TP-UI-STD-002：底部固定操作栏 ----
+    def _build_bottom_bar(self, parent_layout):
+        """全局底部操作栏（所有页面可见）：节点状态 + 4 主按钮。
+
+        按钮调用 MainWindow 已有的业务方法，不绕过服务层。
+        任务执行按钮（暂停/恢复/停止）仅在选中 running 任务时启用。"""
+        bar = QWidget()
+        bar.setObjectName("BottomBar")
+        bar.setFixedHeight(48)
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(18, 6, 18, 6)
+        bl.setSpacing(10)
+        # 左侧：节点与运行状态
+        self._bb_status = QLabel()
+        self._bb_status.setObjectName("BottomBarStatus")
+        bl.addWidget(self._bb_status, 1)
+        # 右侧按钮
+        self._bb_pause = QPushButton("暂停任务"); self._bb_pause.setProperty("btnKind", "secondary")
+        self._bb_pause.setEnabled(False); self._bb_pause.clicked.connect(lambda: self._bb_task_action("pause"))
+        self._bb_resume = QPushButton("恢复任务"); self._bb_resume.setProperty("btnKind", "secondary")
+        self._bb_resume.setEnabled(False); self._bb_resume.clicked.connect(lambda: self._bb_task_action("resume"))
+        self._bb_stop = QPushButton("停止任务"); self._bb_stop.setProperty("btnKind", "danger")
+        self._bb_stop.setEnabled(False); self._bb_stop.clicked.connect(lambda: self._bb_task_action("stop"))
+        self._bb_sync = QPushButton("立即同步"); self._bb_sync.setProperty("btnKind", "success")
+        self._bb_sync.clicked.connect(self.manual_sync)
+        for b in (self._bb_pause, self._bb_resume, self._bb_stop, self._bb_sync):
+            b.setCursor(Qt.PointingHandCursor)
+            bl.addWidget(b)
+        self._bottom_bar = bar
+        parent_layout.addWidget(bar)
+        self._refresh_bottom_bar()
+
+    def _refresh_bottom_bar(self):
+        """刷新底部栏节点/状态文字（由 _update_node_status 与 refresh 调用）。"""
+        bar = getattr(self, "_bb_status", None)
+        if bar is None: return
+        node = self.node_service.get_node()
+        wxid = node.get("wxid") or ""
+        state = node.get("state", "unconfigured")
+        if state == "configured" and wxid:
+            bar.setText(f"当前节点：{wxid}  |  运行状态：正常（模拟模式）")
+        elif state == "pending_confirm":
+            bar.setText("当前节点：待确认  |  任务执行已暂停")
+        else:
+            bar.setText("当前节点：未配置  |  请先配置本机唯一节点 wxid")
+
+    def _bb_task_action(self, action: str):
+        """底部栏任务操作：调用 MainWindow 现有业务方法。"""
+        tid = self.selected_id()
+        if tid is None:
+            QMessageBox.information(self, "请先选择任务", "请先在任务列表中选中一条任务。")
+            return
+        row = self.repo.get(tid)
+        if row is None:
+            QMessageBox.warning(self, "任务不存在", "该任务不存在或已被删除。"); self.refresh(); return
+        if action == "pause":
+            if row["status"] in ("pending", "sending"):
+                try:
+                    self.service.update_status(tid, "paused")
+                    self.refresh()
+                    self.statusBar().showMessage(f"任务 {tid} 已暂停")
+                except Exception as e: QMessageBox.warning(self, "操作失败", str(e))
+            else:
+                QMessageBox.information(self, "无法暂停", f"任务当前状态「{status_label(row['status'])}」不支持暂停。")
+        elif action == "resume":
+            if row["status"] == "paused":
+                try:
+                    self.service.update_status(tid, "pending")
+                    self.refresh()
+                    self.statusBar().showMessage(f"任务 {tid} 已恢复待发送")
+                except Exception as e: QMessageBox.warning(self, "操作失败", str(e))
+            else:
+                QMessageBox.information(self, "无法恢复", f"任务当前状态「{status_label(row['status'])}」不支持恢复。")
+        elif action == "stop":
+            if row["status"] in ("pending", "paused", "sending"):
+                if QMessageBox.question(self, "确认停止",
+                    f"确定停止任务 {tid} 吗？\n正在发送的任务将等待当前执行安全完成。",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+                    try:
+                        self.service.update_status(tid, "stopped")
+                        self.refresh()
+                        self.statusBar().showMessage(f"任务 {tid} 已停止")
+                    except Exception as e: QMessageBox.warning(self, "操作失败", str(e))
+            else:
+                QMessageBox.information(self, "无法停止", f"任务当前状态「{status_label(row['status'])}」不支持停止。")
 
     # ---- TP-UI-001：页面切换 / 同步设置 / 窗口行为 / 托盘 ----
     def switch_page(self,key):

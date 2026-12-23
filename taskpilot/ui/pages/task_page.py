@@ -4,13 +4,39 @@
 时间筛选与详情为本轮新增。显示名称 = API编号_任务标题（不替代外部唯一编号）。
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-                               QDialog, QFormLayout, QTextEdit, QDateTimeEdit, QMessageBox)
+                               QDialog, QFormLayout, QTextEdit, QDateTimeEdit, QMessageBox, QFrame)
 from PySide6.QtCore import QDateTime, Qt
 
 from ...models import task_display_name
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
 from ..components.status_badge import status_label
+from ..components.page_header import PageHeader
 from ..styles import theme
+
+
+def _card_frame(title_text):
+    """TP-UI-STD-002：蓝底白字标题栏 + CARD_BG 内容区。"""
+    frame = QFrame()
+    frame.setObjectName("Card")
+    outer = QVBoxLayout(frame)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    header = QFrame()
+    header.setObjectName("CardBlueHeader")
+    header.setFixedHeight(36)
+    hl = QHBoxLayout(header)
+    hl.setContentsMargins(14, 0, 14, 0)
+    title = QLabel(title_text)
+    title.setObjectName("CardHeaderWhite")
+    hl.addWidget(title)
+    outer.addWidget(header)
+    body = QWidget()
+    body.setObjectName("CardBody")
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(12, 10, 12, 10)
+    lay.setSpacing(6)
+    outer.addWidget(body, 1)
+    return frame, lay
 
 
 class TaskDetailDialog(QDialog):
@@ -196,14 +222,10 @@ class TaskPage(QWidget):
         super().__init__()
         self.win = win
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(16, 12, 16, 8)
         layout.setSpacing(theme.SPACING)
-        title = QLabel("任务管理")
-        title.setObjectName("PageTitle")
-        layout.addWidget(title)
-        subtitle = QLabel("任务列表 · 搜索与筛选 · 显示名称采用「API编号_任务标题」")
-        subtitle.setObjectName("PageSubtitle")
-        layout.addWidget(subtitle)
+        header = PageHeader("任务管理", "任务列表 · 搜索与筛选 · 显示名称采用「API编号_任务标题」")
+        layout.addWidget(header)
 
         # 操作按钮行（槽函数全部为 MainWindow 既有方法，行为不变）
         bar = QHBoxLayout()
