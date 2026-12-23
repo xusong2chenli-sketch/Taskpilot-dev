@@ -356,10 +356,10 @@ class ReviewSafetyUiTests(UiBase):
 
 class WindowBehaviorTests(UiBase):
     def test_default_size_and_title(self):
-        self.assertEqual(self.win.size().width(), 1280)
-        self.assertEqual(self.win.size().height(), 800)
+        self.assertEqual(self.win.size().width(), 1440)
+        self.assertEqual(self.win.size().height(), 960)
         self.assertIn("TaskPilot", self.win.windowTitle())
-        self.assertIn("0.1.9", self.win.windowTitle())  # 【书面豁免 TP-UI-003】0.1.9 版本收口同步更新（见测试报告）
+        self.assertIn("0.2.0", self.win.windowTitle())
 
     def test_maximize_and_restore(self):
         self.win.show()

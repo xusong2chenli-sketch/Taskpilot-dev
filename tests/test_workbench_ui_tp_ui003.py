@@ -336,7 +336,7 @@ class RobustnessTests(WorkbenchUiBase):
         self.assertIn("hnwb.net", self.win.topbar.hnwb_chip.text())
         self.assertIn("sxjob.net", self.win.topbar.sxjob_chip.text())
         self.assertIn("未配置", self.win.topbar.hnwb_chip.text())
-        self.assertEqual(self.win.topbar.mode_chip.text(), "模拟模式")
+        self.assertEqual(self.win.topbar.mode_chip.text(), "模拟运行 ▾")
         self.assertIn("未接入", self.win.topbar.license_chip.text())
         states = {"hnwb": {"label": "hnwb.net（任务平台）", "state": "connected_verified",
                            "state_label": "连接正常（只读验证）", "mode_label": "真实只读",
