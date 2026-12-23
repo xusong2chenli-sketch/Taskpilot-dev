@@ -43,7 +43,7 @@
 
 ## 5. 迭代收口制度
 
-- 每轮一份详细报告：`docs/iteration_reports/TP-XXX.md)；
+- 每轮一份详细报告：`docs/iteration_reports/TP-XXX.md`；
 - 每轮向 `docs/ITERATION_LOG.md` 追加摘要，禁止覆盖历史；
 - 每轮更新 `docs/PROJECT_STATUS.md` 当前状态；
 - 开发者自检与独立审核分开记录；
