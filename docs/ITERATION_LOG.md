@@ -156,5 +156,6 @@
 - **取证**：真实只读 GET 两次（tmp/sxjob_ab_repro.py，Key 仅 DPAPI 内存解密使用、未打印未落盘）。A=正确 URL→200/200/total=1155；B=当前拼接→422/90006。逐字输出见 `docs/test_logs/sxjob_AB复现_20261224.log`。
 - **十项对照结论**：GET 方法/x-api-key 头/limit-offset 分页/首次 20-0/code-data-list 解析/未混淆 openapi.json/测试连接与同步共用 `_get` 共 7 项合规；命中 3 项——URL 重复拼接（根因）、422/90006 误归类 AUTH、validate_base_url 无路径防呆（把完整业务 URL 当根地址保存无校验）。
 - **修复方案（仅建议，待 ChatGPT 审核，本轮零代码改动）**：适配层 `__init__` base_url 防呆剥回根地址（约 6 行）＋服务层保存提示＋sync_page 占位文案补充；不改鉴权逻辑。用户侧零代码规避已验证可行（界面地址改回 `https://www.sxjob.net/openapi` 重新保存即连通）。
-- **交付物**：`docs/排查报告_sxjob专项_422-90006.md`、`docs/test_logs/sxjob_AB复现_20261224.log`、`docs/ai_handoff/qwen_to_chatgpt/H-014-sxjob专项-422-90006-排查交接.md`。
-- **遗留**：修复实施与单测待 H-014 审核通过后进行；本条目与上述文档随 H-014 单独提交，工作区其余未提交改动（UI 布局/logo）仍按用户指令待确认后统一入库。
+- **交付物**：`docs/排查报告_sxjob专项_422-90006.md`、`docs/test_logs/sxjob_AB复现_20261224.log`、`docs/ai_handoff/qwen_to_chatgpt/H-015-sxjob专项-422-90006-排查交接.md`。
+- **编号说明**：原拟用 H-014，但推送前发现远程分支已有 ChatGPT 侧提交 c4c0eab（`docs/ai_handoff/chatgpt_to_qwen/H-014-TP-0.2.1-独立总验收意见.md`，结论"暂不通过独立总验收"，并要求后续交接从 H-015 起）——按其指令本交接改用 **H-015**，不覆盖对方文件。
+- **遗留**：修复实施与单测待 H-015 审核通过后进行；工作区其余未提交改动（UI 布局/logo）仍按用户指令待确认后统一入库；ChatGPT 总验收整改项（H014-01 数据库恢复并发安全、H014-02 调度暂停竞态、H014-03 四项过期回归断言、H014-04 项目状态文档、H014-05/06 交付证据补齐、H014-07 产物独立复核）待用户确认后逐项处理。
