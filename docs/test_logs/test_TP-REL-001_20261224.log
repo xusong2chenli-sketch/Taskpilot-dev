@@ -1,0 +1,102 @@
+# TP-REL-001 测试日志（2026-12-24）
+
+任务：TP-REL-001 Windows 打包与发布验收（0.2.1 候选版）
+分支：feature/TP-UI-STD-002-ui004-redesign
+本地 HEAD：6f7f8becbb6d67ba786c23e90b7253093e31b6e8
+本轮 Git 状态：未 commit / 未 push（按用户指令，全部阶段完成后统一提交）
+敏感信息检查：本日志无 API Key、Token、密码、wxid、群 ID、业务 ID、URL query；进程 PID 与容量为环境事实，非敏感。
+
+## 1. 打包构建
+
+- 命令：`python -m PyInstaller --noconfirm --clean --windowed --name TaskPilot_0.2.1 main.py`
+- 环境：Windows 10 Home 10.0.19045 x64 ｜ Python 3.14.6 ｜ PyInstaller 6.22.3
+- 结果：exit_code=0，末行 `Build complete!`，耗时约 155 秒（后台进程 proc_536）
+- 产物：`dist\TaskPilot_0.2.1\`（onedir，204 个文件，约 101 MB）
+- 入口 `main.py` → `taskpilot.app.main`；全仓核查无 `sys._MEIPASS` 资源依赖，故无 `--add-data`
+
+## 2. EXE 冒烟（临时数据目录，避免污染真实库）
+
+命令（cwd=仓库根）：
+`TASKPILOT_DATA_DIR=<仓库>/smoke_rel_tmp ./dist/TaskPilot_0.2.1/TaskPilot_0.2.1.exe`（后台启动）
+
+| 检查项 | 实测 |
+|--------|------|
+| 进程存活 | PID 7264，工作集约 143,604 KB（启动后约 12 秒） |
+| `taskpilot.db` | 生成，118,784 字节 |
+| `logs/taskpilot.log` | 生成，1,453 字节 |
+| 终止 | `taskkill //PID 7264 //F` 成功；随后 `tasklist` 匹配数 0 |
+| 临时目录 | 冒烟结束后删除 `smoke_rel_tmp/`，无残留 |
+
+启动日志关键行（原样摘录，已确认无敏感信息）：
+
+```
+07:30:23 INFO taskpilot.migrations: 新建数据库，schema 版本 9（节点未配置）
+07:30:23 INFO taskpilot.services.event_bus: 事件订阅：task.sync.failed -> notify:task.sync.failed
+07:30:23 INFO taskpilot.services.event_bus: 事件订阅：task.send.result -> notify:task.send.result
+07:30:23 INFO taskpilot.services.event_bus: 事件订阅：task.status_changed -> notify:task.status_changed
+07:30:23 INFO taskpilot.services.event_bus: 事件订阅：license.state_changed -> notify:license.state_changed
+07:30:23 INFO taskpilot.services.event_bus: 事件订阅：system.error -> notify:system.error
+07:30:31 WARNING taskpilot.services.scheduler: 调度门控：节点状态=unconfigured，未配置有效节点 wxid，本轮不执行任何任务
+07:30:36 INFO taskpilot.services.notify_service: 通知抑制合并：system_error:run_due.node_gate（id=1）
+```
+
+结论：
+- 数据库迁移链在冻结产物中正常执行（schema v9）
+- 事件总线 5 路订阅全部注册
+- 节点未配置时调度 fail closed，不执行任务，符合安全设计
+- 通知抑制合并生效，无异常刷屏
+- 无 ERROR、无 traceback、无闪退
+- 冒烟后台包装进程退出码 1，由 `taskkill //F` 外部强制终止导致，非程序自身异常
+
+## 3. 产物 SHA-256（真实计算）
+
+```
+EXE  dist/TaskPilot_0.2.1/TaskPilot_0.2.1.exe
+     ef61ce6216a3495bd939dfd324c58a5c8b180ec7c40d6ffa50a29a6b4b014e1f
+
+ZIP  dist/TaskPilot_0.2.1_win64_portable.zip  (42,141,479 bytes)
+     51e99974ab038052236ec262efd0ab86c62f7dfd2ff0dcca594ee0a152af9422
+```
+
+计算方式：Python `hashlib.sha256` 读取文件全量字节。
+
+## 4. 回归测试
+
+### 4.1 版本相关套件（APP_VERSION 0.2.0 → 0.2.1 同步后）
+- 命令：`QT_QPA_PLATFORM=offscreen PYTHONPATH=tests python -m unittest tests.test_tp_int001 tests.test_ui_framework tests.test_ui_std002_redesign -v`
+- 结果：74 项，failures=4（与既有 UI 基线完全一致，无新增失败）
+- 3 处版本断言已同步更新（非放宽断言，仅同步版本号字面量）
+
+### 4.2 全量回归（REL 最终基线）
+- 命令：`QT_QPA_PLATFORM=offscreen PYTHONPATH=tests python -m unittest discover -s tests -p "test_*.py"`
+- 结果：**Ran 1005 tests in 433.357s — FAILED (failures=4, errors=0)**
+- 失败项（全部为既有 UI 基线失败，与打包改动文件不相交）：
+  1. `tests.test_tp_int001.WorkbenchDataTests.test_system_states_truthful`
+  2. `tests.test_ui_std002_redesign.TestComponentVisualSpec.test_sidebar_width_210`
+  3. `tests.test_ui_std002_redesign.TestComponentVisualSpec.test_status_card_supports_icon_text`
+  4. `tests.test_ui_std002_redesign.TestPageLayoutSpec.test_dashboard_has_four_stat_cards_with_icons`
+- 与 TP-OPS-001 收口基线（1005 项 / 4 项既有失败）一致，**无新增回归**
+- 未删除任何测试、未跳过任何测试、未放宽任何断言
+
+### 4.3 运行方式差异如实记录
+首次曾用 `python -m unittest discover -s tests -t .`（缺 `PYTHONPATH=tests` 与 offscreen）得到 `Ran 930 / failures=4, errors=3`。3 个 error 为 `tests.test_send_safety` / `tests.test_stability.RetrySemanticsTests.test_success_on_last_allowed_retry` / `tests.test_tp_api_002` 的跨模块导入失败（`ModuleNotFoundError: test_reliability` / `test_real_api_tp001r1`），两个模块文件均实际存在于 `tests/` 目录，属**调用环境参数缺失**而非代码缺陷；改用仓库标准基线命令（见 4.2）后 error 归零、用例数恢复 1005。此项如实记录，便于复核者复现。
+
+## 5. 未执行 / 无法执行的验证（不得记为通过）
+
+- 干净 Windows 环境（无 Python）安装运行：**未执行**（无第二台机器/虚拟机）
+- 非管理员权限运行：**未执行**
+- 含空格路径：**未执行**（含中文路径为部分验证，本机构建与冒烟路径均含中文，正常）
+- 杀毒软件误报排查：**未执行**（未做扫描或白名单验证）
+- 断网运行：**未执行**
+- 升级安装与升级失败回滚：**未执行**
+- 卸载后数据保留（打包态实测）：**未执行**（代码层面数据目录与程序目录分离已核查）
+- 打包态 125%/150% DPI 截图：**未执行**
+- 安装包（Setup/MSI）：**未产出**（仅 onedir 绿色版 + zip）
+- 自动更新下载与校验：**未实现**（更新服务器未上线）
+- 真实企业微信发送、真实平台带 Key 联调、外部 IM 推送渠道：**未完成**（见实现说明 §五）
+- 本机 GUI 真实渲染截图：本次为 `--windowed` 后台冒烟，未采集窗口截图（进程与日志为证据）；如需视觉证据可在真机前台运行采集
+
+## 6. 结论口径
+
+发布验证项（打包成功、EXE 冒烟、哈希核验、回归无新增失败）均已实测通过；兼容性矩阵与安装/升级/卸载场景多数**未验证并已如实标注**。
+**0.2.1 为候选版本，本阶段仅本地开发完成，未经 ChatGPT 独立总验收，不宣称正式发布或验收通过。**

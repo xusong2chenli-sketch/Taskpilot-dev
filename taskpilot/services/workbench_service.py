@@ -28,6 +28,7 @@ from .api_config_service import (ApiConfigService, PLATFORM_HNWB, PLATFORM_SXJOB
                                  PLATFORM_LABELS, MODE_REAL,
                                  STATE_UNCONFIGURED, STATE_MOCK_ONLY,
                                  STATE_REAL_CONFIGURED, STATE_CONNECTED_VERIFIED)
+from .license_service import LicenseService
 from .node_service import NodeService
 
 # 平台连接状态 → 中文显示（真实口径，不伪造"已连接"）
@@ -137,8 +138,29 @@ class WorkbenchService:
                           "note": "随应用运行（模拟发送；真实企微发送未接入）"},
             "sender": {"ok": False, "label": "发送引擎",
                        "note": "模拟模式（真实企微发送未接入）"},
-            "license": {"ok": False, "label": "授权服务", "note": "未接入"},
+            "license": self._license_state(),
         }
+
+    def _license_state(self) -> dict:
+        """授权服务真实状态（TP-LIC-001 接入，只读校验不落库）。
+
+        三态如实：占位模式（未配置校验密钥）→ 未接入；未激活/校验未通过 → 未授权；
+        已授权 → 正常（标注模拟签发）。绝不伪造授权结论。"""
+        try:
+            st = LicenseService(self.repo).status(persist=False)
+        except Exception as e:  # noqa: BLE001 —— 授权查询异常不得拖垮工作台
+            return {"ok": False, "label": "授权服务",
+                    "note": f"状态获取异常：{type(e).__name__}"}
+        if st.get("mode") == "placeholder":
+            return {"ok": None, "label": "授权服务",
+                    "note": "占位模式（校验密钥未配置，不校验授权）"}
+        if st.get("licensed"):
+            note = "模拟签发·离线宽限中" if st.get("offline_grace") else "模拟签发（服务器未部署）"
+            if st.get("expires_at"):
+                note += f"·至 {st['expires_at'][:10]}"
+            return {"ok": True, "label": "授权服务", "note": note}
+        return {"ok": False, "label": "授权服务",
+                "note": st.get("message") or st.get("reason") or "未授权"}
 
     # ---- 运行事件流 / 导出 ----
 

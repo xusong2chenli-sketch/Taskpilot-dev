@@ -33,6 +33,7 @@ import logging
 from datetime import datetime, timedelta
 from ..repository import TaskRepository
 from .account_service import AccountRepository, AccountService
+from .license_service import LicenseService
 from .node_service import NodeService
 from .send_authorization import SendAuthorizationService, REASON_NODE_CHANGE
 from .sender import GuardedSender, MockWeComSender
@@ -58,19 +59,32 @@ class TaskScheduler:
     由 UI 后台线程或测试驱动 run_due()；本身不是常驻服务。"""
 
     def __init__(self, repo: TaskRepository, sender=None, account_service=None, settings=None,
-                 node_service=None):
+                 node_service=None, license_service=None, events=None):
         self.repo = repo
         self.accounts = account_service or AccountService(AccountRepository(repo.db))
         self.node = node_service or NodeService(repo.db, accounts=self.accounts)
         # 0.1.4：默认发送器为 GuardedSender（发送入口最后一道节点校验，P0-06）
         self.sender = sender or GuardedSender(MockWeComSender(), self.node)
         self.settings = settings or SettingsService(repo)
+        # TP-SEC-001：软件授权服务（默认关闭门控；开启强制校验后未授权一律拦截）
+        self.license = license_service or LicenseService(repo)
         # 0.1.5：统一发送授权（节点快照+版本+租约+幂等执行记录）
         self.auth = SendAuthorizationService(repo.db)
         self._running = False  # 防重入守卫：同一实例上一轮未结束时跳过本轮
         self._paused = False   # TP-ENG-001-R1：调度暂停/恢复控制
         self.last_run_at = None   # TP-ENG-001-R1：最近一次调度执行时间
         self.last_error = None    # TP-ENG-001-R1：最近一次调度错误
+        # TP-CALLBACK-001：可选事件总线（缺省 None＝零行为变化）
+        self.events = events
+
+    def _emit(self, event_type: str, payload: dict):
+        """TP-CALLBACK-001：发布事件（未注入即空操作；发布异常绝不影响调度主流程）。"""
+        if self.events is None:
+            return
+        try:
+            self.events.publish_simple(event_type, "scheduler", payload)
+        except Exception as exc:  # noqa: BLE001 —— 事件失败不得破坏任务事务结果
+            logger.error("事件发布失败（不影响调度）：%s", exc)
 
     # ---- 崩溃恢复：认领超时的 sending 任务 ----
     def recover_stale(self, now_dt: datetime) -> int:
@@ -124,6 +138,27 @@ class TaskScheduler:
         """查询暂停状态。"""
         return self._paused
 
+    # ---- TP-SEC-001：授权失效执行门控（开关默认关闭，行为与历史版本一致） ----
+
+    def _license_gate(self):
+        """强制授权校验开启时的执行门控。返回 (allowed, reason)。
+
+        - 开关关闭 → 放行（开发测试模式，占位/未激活不拦截，与既有行为零变化）；
+        - 开关开启 → 实时读取授权状态（只读模式不落库），未授权一律拦截；
+        - 授权服务自身异常 → fail closed 拦截（无法确认授权时绝不放行发送）。
+        """
+        if not self.settings.get_enforce_license():
+            return True, ""
+        try:
+            st = self.license.status(persist=False)
+        except Exception as exc:  # noqa: BLE001 —— 授权不可判定即拒绝执行
+            logger.error("授权门控：授权状态校验异常，按 fail closed 拦截：%s", exc)
+            return False, "授权状态校验异常，已拦截执行（请检查授权配置）"
+        if st.get("licensed"):
+            return True, ""
+        reason = st.get("reason") or "unknown"
+        return False, "软件授权未生效（%s），已拦截执行" % reason
+
     def run_due(self, now=None):
         if self._running:
             logger.warning("调度跳过：上一轮 run_due 尚未结束")
@@ -142,6 +177,18 @@ class TaskScheduler:
             if not self.node.is_active():
                 node = self.node.get_node()
                 logger.warning("调度门控：节点状态=%s，未配置有效节点 wxid，本轮不执行任何任务", node["state"])
+                self._emit("system.error", {"where": "run_due.node_gate",
+                                            "reason": f"节点状态={node['state']}，本轮不执行任何任务"})
+                return []
+
+            # ⓪b TP-SEC-001 授权门控（仅当设置开启强制授权校验时生效）：
+            #     授权失效/未激活/校验异常 → 本轮不执行任何任务（fail closed），
+            #     任务保持原状态，重新激活后自动恢复调度。
+            allowed, block_reason = self._license_gate()
+            if not allowed:
+                logger.warning("调度门控：%s，本轮不执行任何任务", block_reason)
+                self.last_error = block_reason
+                self._emit("system.error", {"where": "run_due.license_gate", "reason": block_reason})
                 return []
 
             # ① 先恢复崩溃遗留的 sending 任务，再扫描可执行任务
@@ -152,6 +199,7 @@ class TaskScheduler:
             max_retries = self.settings.get_max_retries()
             backoff = self.settings.get_retry_backoff()
             outcomes = []
+            sent_ids = set()  # TP-CALLBACK-001：已进入发送环节的任务（发送结果事件依据）
             for task in candidates:
                 task_id = task["id"]
                 # ③ 原子认领：多实例并发时只有一个成功，失败即跳过（防重复发送）
@@ -221,9 +269,11 @@ class TaskScheduler:
                                             review_reason=reason, fence_token=grant["fence_token"])
                     outcomes.append({"task_id": task_id, "success": False, "detail": reason,
                                      "simulated": True, "status": "needs_review"})
+                    sent_ids.add(task_id)  # 发送器异常：结果不确定，仍属已尝试发送
                     continue
                 stop_hb.set()
                 detail = result.detail
+                sent_ids.add(task_id)  # TP-CALLBACK-001：已进入发送环节（正常返回）
 
                 # ⑦ 终态事务：任务状态+日志+执行记录+租约释放同事务提交，凭据条件防覆盖
                 # last_error 记录发送器原始失败原因
@@ -257,6 +307,25 @@ class TaskScheduler:
                             task_id, status, grant["attempt"], result.simulated, grant["execution_id"])
                 outcomes.append({"task_id": task_id, "success": result.success, "detail": detail,
                                  "simulated": result.simulated, "status": status})
+            # TP-CALLBACK-001：终态事务全部提交后统一发布（发布失败不影响返回）。
+            # 每个已定终态的任务发 task.status_changed；实际进入过发送环节
+            # （含结果不确定的异常路径）的任务额外发 task.send.result。
+            for oc in outcomes:
+                payload = {"task_id": oc["task_id"], "status": oc["status"],
+                           "success": oc["success"], "simulated": oc["simulated"],
+                           "detail": str(oc["detail"] or "")[:200]}
+                try:
+                    row = self.repo.get(oc["task_id"])
+                    if row:
+                        payload["attempt"] = (row.get("retry_count") or 0) + 1
+                except Exception:  # noqa: BLE001 —— 诊断字段读取失败不影响事件发布
+                    pass
+                self._emit("task.status_changed", payload)
+                if oc["task_id"] in sent_ids:
+                    send_payload = dict(payload)
+                    send_payload.pop("status", None)
+                    send_payload["send_status"] = oc["status"]
+                    self._emit("task.send.result", send_payload)
             return outcomes
         finally:
             self._running = False

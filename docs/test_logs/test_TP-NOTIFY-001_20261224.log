@@ -1,0 +1,52 @@
+# TP-NOTIFY-001 测试日志
+
+- 执行时间：2026-12-24 01:47:53 (Asia/Shanghai)
+- 分支：feature/TP-UI-STD-002-ui004-redesign
+- 本地 HEAD（完整 40 位）：6f7f8becbb6d67ba786c23e90b7253093e31b6e8
+- 工作区状态：本阶段改动未提交（按用户指令，全部开发完成后统一提交 Git）
+- 环境：Windows 10 Home 10.0.19045 / Python 3.x（项目解释器）/ unittest
+- 脱敏声明：日志不含任何真实凭据、API Key、wxid 或客户信息；测试内假密钥 sk-nf001-SECRET-9876543210 为人为构造值，仅用于验证脱敏断言，不落库、不外发。
+
+## 1. 专项测试
+
+命令：`python -m unittest tests.test_tp_notify_001 -v`
+结果：**Ran 30 tests in 5.310s — OK**（2026-12-24 文档收尾阶段复跑确认）
+
+覆盖组：
+- 配置合并/钳制：默认值、非法类型、窗口 30-86400、限频 1-60、提醒天数 1-30
+- 事件映射：sync_error / send_success(simulated 强制标注) / send_failed / review_pending(needs_review) / license_reminder(new!=ok) / system_error
+- 静默口径：task.sync.completed 不通知、retry_wait 中间态不通知、授权恢复正常不通知
+- 重复抑制：同 dedup_key 窗口内合并 suppress_count+1；按日去重全天一条
+- 频率限制：超限后不落库不外显
+- 敏感内容：假密钥注入事件负载后不出现在任何通知标题/正文
+- 生命周期：pending→shown→read、unread_count、recent(50)、mark_all_read
+- 迁移：SCHEMA_VERSION=9、notifications 表+两索引、notify_config 种子
+- 未订阅零影响、回调异常不影响发布方
+- offscreen UI 冒烟：事件落库→轮询→徽标→NotificationDialog 渲染→设置往返
+
+## 2. 受影响回归
+
+命令：`python -m unittest tests.test_tp_callback_001 tests.test_api_sync tests.test_scheduler_extended tests.test_tp001r3 tests.test_tp_set_001 -v`
+结果：**Ran 198 tests — OK**（66.7s）
+
+说明：tests/test_tp_set_001.py 两处断言按 v9 口径更新（test_schema_v8_tables_and_seed、test_upgrade_from_v7），非功能失败，属规范版本同步。
+
+## 3. 全量回归
+
+命令：`python -m unittest discover -s tests -t . -p "test_*.py"`
+结果：**Ran 973 tests — 4 failures**（416.6s）
+
+失败清单（均为既有 UI 线基线失败，与本轮改动文件不相交）：
+1. tests.test_tp_int001.WorkbenchDataTests.test_system_states_truthful
+2. tests.test_ui_std002_redesign.test_sidebar_width_210
+3. tests.test_ui_std002_redesign.test_status_card_supports_icon_text
+4. tests.test_ui_std002_redesign.test_dashboard_has_four_stat_cards_with_icons
+
+基线一致性：与 TP-CALLBACK-001 轮次（943 项/同样 4 项失败）同源，失败项数量与内容一致，本轮新增 30 项全部通过。
+
+## 4. UI 证据（offscreen，证据受限环境）
+
+- tmp_notify_main_window.png（29215B）：主窗口含演示通知与未读徽标
+- tmp_notify_center.png（5027B）：通知中心列表（offscreen 渲染尺寸偏小）
+- tmp_notify_dialog_smoke.png（4591B）：对话框冒烟
+- 性质声明：以上为 QT_QPA_PLATFORM=offscreen 渲染截图，非真机桌面显示效果，仅作功能存在性证据。

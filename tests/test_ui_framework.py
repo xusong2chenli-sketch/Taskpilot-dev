@@ -357,7 +357,7 @@ class WindowBehaviorTests(UiBase):
         self.assertEqual(self.win.size().width(), 1440)
         self.assertEqual(self.win.size().height(), 960)
         self.assertIn("TaskPilot", self.win.windowTitle())
-        self.assertIn("0.2.0", self.win.windowTitle())
+        self.assertIn("0.2.1", self.win.windowTitle())
 
     def test_maximize_and_restore(self):
         self.win.show()
@@ -435,10 +435,17 @@ class WindowBehaviorTests(UiBase):
             pump(0.05)
 
     def test_license_page_marks_dev_state(self):
+        # TP-LIC-001：无校验密钥时授权页必须如实显示占位模式，绝不谎报已授权
+        import unittest.mock as _mock, os
         page = self.win.pages["license"]
-        page.refresh()
-        self.assertIn("开发测试状态", page.status_label.text())
-        self.assertFalse(page.code_input.isEnabled())
+        with _mock.patch.dict(os.environ, {}, clear=True):
+            os.environ.pop("TASKPILOT_LICENSE_SECRET", None)
+            os.environ.pop("TASKPILOT_LICENSE_SECRET_FILE", None)
+            page.refresh()
+        text = page.status_label.text()
+        self.assertIn("占位模式", text)
+        self.assertNotIn("已授权", text)
+        self.assertFalse(page.activate_btn.isEnabled())
 
 
 if __name__ == "__main__":

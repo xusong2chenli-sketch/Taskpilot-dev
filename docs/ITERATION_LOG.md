@@ -65,3 +65,86 @@
 - **交付物**：TaskPilot_开发测试版_0.2.1.zip（SHA256: 57b392cff8a4f34d971d92613739d4963cd1a6967ce439839ad25c6cb1ab1087）
 - **截图**：12 张真实运行截图（real_screenshots/）
 - **遗留问题**：无
+
+### 2026-12-24 | TP-API-002 hnwb 接入加固与契约盘点（本地开发，未提交）
+
+- **任务编号**：TP-API-002（TP-ROADMAP-001 §73-77）
+- **分支**：feature/TP-UI-STD-002-ui004-redesign（工作区本地开发，按用户指令暂不提交 Git）
+- **基准 Commit**：1369fed（本地 HEAD，完整 SHA 待提交后回填，不猜测）
+- **修改摘要**：
+  - 新建 docs/API契约与阻塞项清单_TP-API-002.md：十一项契约模板×2平台证据等级+阻塞清单（B-H1~H7/B-S1~S6/B-A1~A2）；WebSearch 确认两平台无公开接口文档，真实联调挂阻塞
+  - HnwbReadonlyClient 退避重试加固（max_retries=3/backoff 0.5s/上限 8s；429 支持 Retry-After 优先、超 cap 放弃；AUTH/FORMAT 不重试；耗尽含尝试次数；Key 不泄漏）
+  - RealApiAdapter 分页保护对齐 sxjob R3 §5（部分进度诊断/offset 回显校验/重复页检测/跨页去重/max_records=20000）
+  - 夹具豁免修订：r1 基类与超时用例显式 max_retries=0；r3 两平台隔离断言改为实例配置独立性验证
+- **测试**：新增 tests/test_tp_api_002.py 23/23 通过；受影响四套件回归 249/249 通过；全量 917 项中 4 项失败为工作区 UI 遗留断言（210px 侧栏/_icon_label×2/license note 文案，与本轮改动文件不相交，待 TP-UI 线处理）
+- **交付物**：docs/development_tasks/TP-API-002_实现说明.md、docs/测试豁免记录_TP-API-002.md
+- **遗留问题**：真实联调阻塞项依赖平台方材料（见契约清单 §4）；hnwb 成功码 0/200 口径待真实样例裁定；全量回归 4 项 UI 遗留失败
+- **验收口径**：本地加固完成＋真实接入挂阻塞，**未标记"真实 API 接入完成"**
+
+---
+
+## 2026-12-24 | TP-CALLBACK-001 内部事件/回调契约（本地开发，未提交）
+
+- **任务编号**：TP-CALLBACK-001（TP-ROADMAP-001 §79-82）
+- **分支**：feature/TP-UI-STD-002-ui004-redesign（工作区本地开发，按用户指令暂不提交 Git）
+- **基准 Commit**：6f7f8becbb6d67ba786c23e90b7253093e31b6e8（本地 HEAD）
+- **修改摘要**：
+  - 新建 taskpilot/services/event_bus.py：EventBus（订阅/退订/通配、逐订阅方错误隔离、event_id LRU 幂等去重、event_version 单调乱序依据、回调重入深度保护、双层脱敏＝键剔除 sanitize_payload＋字符串值 sanitize_text）、publish_license_state_change（迁移才发布）、WebhookForwarder（模拟转发适配层，simulated=True，重试≤3+幂等+耗尽落 pending）
+  - SyncService/scheduler 构造新增可选 events=None（缺省零行为变化）；同步完成/失败、调度逐任务状态变化、发送结果（仅进入发送环节）、节点/授权门控 system.error 四类发布点，全部位于核心事务提交之后
+  - 事件负载五类：task.sync.completed / task.sync.failed / task.status_changed / task.send.result / license.state_changed / system.error（含 simulated 如实标注）
+- **测试**：新增 tests/test_tp_callback_001.py 26/26 通过；受影响四套件 172/172 通过；全量 943 项仅 4 项既有 UI 遗留失败（与本轮改动文件不相交，基线一致）
+- **交付物**：docs/development_tasks/TP-CALLBACK-001_事件契约.md、docs/development_tasks/TP-CALLBACK-001_实现说明.md、docs/test_logs/test_TP-CALLBACK-001_20261224.log、docs/ai_handoff/qwen_to_chatgpt/H-010-TP-CALLBACK-001-实现交接.md
+- **遗留问题**：外部真实 Webhook 未接入（对端契约缺失挂阻塞，仅内部总线+模拟层）；UI 层事件接线归 TP-NOTIFY-001；全量回归 4 项 UI 遗留失败
+- **验收口径**：内部事件/回调契约本地完成＋外部 Webhook 挂阻塞，**未标记"真实外部回调已接入"**
+
+---
+
+## 2026-12-24 | TP-NOTIFY-001 通知机制（本地开发，未提交）
+
+- **任务编号**：TP-NOTIFY-001（TP-ROADMAP-001 §84-87）
+- **分支**：feature/TP-UI-STD-002-ui004-redesign（工作区本地开发，按用户指令暂不提交 Git）
+- **基准 Commit**：6f7f8becbb6d67ba786c23e90b7253093e31b6e8（本地 HEAD）
+- **修改摘要**：
+  - 新建 taskpilot/services/notify_service.py：NotificationService 规则引擎（订阅事件总线五类事件→六分类通知；渠道/分类开关、重复抑制 dedup_key+窗口合并计数、每分类每分钟限频、按日去重授权到期预警；标题正文 sanitize_text+硬截断，敏感内容不入通知；全量异常隔离绝不影响任务执行）
+  - 数据库 SCHEMA_VERSION 8→9：新增 notifications 表（pending/shown/read 三态+suppress_count）与 idx_notify_status/idx_notify_dedup 两索引；_migrate_8_to_9 迁移+空库补播 notify_config 种子
+  - UI 接线：main_window 装配 EventBus→NotificationService（与 sync/scheduler 同总线）、授权状态迁移发布点+到期预警挂 _refresh_license_badges、QTimer 3s 轮询 pending→托盘气泡（级别映射）+未读徽标；topbar 铃铛按钮+徽标+notification_requested 信号；新建 components/notify_center.py（NotificationDialog 通知中心+NotifySettingsDialog 设置）；theme.py 追加 TopBarBell 样式
+- **测试**：新增 tests/test_tp_notify_001.py 30/30 通过（5.31s）；受影响回归（callback+api_sync+scheduler+r3+set）198/198 通过；全量 973 项仅 4 项既有 UI 基线失败（与本轮改动文件不相交，基线一致）；tests/test_tp_set_001.py 两处断言按 v9 口径同步更新
+- **交付物**：docs/development_tasks/TP-NOTIFY-001_实现说明.md、docs/test_logs/test_TP-NOTIFY-001_20261224.log、docs/ai_handoff/qwen_to_chatgpt/H-011-TP-NOTIFY-001-实现交接.md、offscreen 截图 3 张（tmp_notify_*.png，证据受限环境产物）
+- **遗留问题**：外部 IM 渠道（企微/飞书推送）未接入（对端契约缺失挂阻塞，未伪造）；通知过期清理策略归 TP-OPS-001；全量回归 4 项 UI 遗留失败
+- **验收口径**：应用内通知+系统托盘本地完成＋外部渠道挂阻塞，**未标记"企微/飞书通知已接入"**；offscreen 截图非真机桌面效果，已如实声明
+
+---
+
+## 2026-12-24 | TP-OPS-001 运维加固（本地开发，未提交）
+
+- **任务编号**：TP-OPS-001（TP-ROADMAP-001 §89-92）
+- **分支**：feature/TP-UI-STD-002-ui004-redesign（工作区本地开发，按用户指令暂不提交 Git）
+- **基准 Commit**：6f7f8becbb6d67ba786c23e90b7253093e31b6e8（本地 HEAD）
+- **修改摘要**：
+  - 新建 taskpilot/services/backup_service.py：BackupService（SQLite backup API 一致性快照→.part→os.replace 原子改名；落盘算 SHA-256 写 backup_index.json 清单；磁盘余量<库大小+50MB fail closed；verify_backup＝存在+SHA+quick_check；restore_backup 强制先校验→自动 pre_restore 安全副本→copy2 覆盖→清 -wal/-shm→恢复后 quick_check；prune 保留最近 10 份文件、清单标 status=pruned 历史不丢；OpsError 脱敏异常）
+  - 新建 taskpilot/services/ops_service.py：startup_self_check（数据目录可写探针/库 quick_check/磁盘<50MB 告警，不抛不阻断）、collect_diagnostics（环境/数据库/磁盘/日志/备份/调度六节独立容错，update 固定 not_configured 如实声明，调度子项异常仅记类型名）、check_integrity、list_log_files、read_log_tail（≤300 行/≤1.5MB 截断读）
+  - 新建 taskpilot/ui/components/ops_panel.py：OpsPanelDialog 三 Tab（运行诊断/备份与恢复/运行日志），恢复二次确认+提示重启；设置页底部新增「运维诊断…」入口
+  - app.py：sys.excepthook 全局未捕获异常兜底（logging taskpilot.crash + sanitize_text 弹窗）；启动时 startup_self_check 告警写日志
+- **测试**：新增 tests/test_tp_ops_001.py 32/32 通过（3.916s，首跑 1 项为测试自身 mtime 断言缺陷已修复；顺带修复 backup_service 句柄泄漏 ResourceWarning）；定向回归（set+callback+notify）77/77 通过（13.130s）；全量 discover 1005 项仅 4 项既有 UI 基线失败（与本轮改动文件不相交，基线一致）
+- **交付物**：docs/development_tasks/TP-OPS-001_实现说明.md、docs/test_logs/test_TP-OPS-001_20261224.log、docs/ai_handoff/qwen_to_chatgpt/H-012-TP-OPS-001-实现交接.md
+- **遗留问题**：软件更新检查功能本体未开发（更新服务器未上线，属 TP-REL-001，诊断如实标注 not_configured，未伪造）；备份目录自定义/日志过滤留后续；全量回归 4 项 UI 遗留失败
+- **验收口径**：备份恢复/自检/诊断/日志/异常兜底本地完成；更新检查**未实现**仅落如实口径，**未标记"软件更新功能已完成"**
+
+
+
+## 2026-12-24 ｜ TP-REL-001 —— Windows 打包与发布验收（0.2.1 候选版）
+
+- **任务**：TP-ROADMAP-001 阶段 11（最终阶段）——Windows EXE 打包、首次启动冒烟、产物哈希、兼容性矩阵、全流程串测、发布文档。
+- **变更**：
+  - `taskpilot/config.py`：`APP_VERSION` 0.2.0 → **0.2.1**（候选版注释同步）。
+  - 版本断言同步 3 处：`tests/test_tp_int001.py` L71、`tests/test_ui_framework.py` L360、`tests/test_ui_std002_redesign.py` L285-287（未删断言、未放宽口径，仅同步版本号）。
+  - 新增打包配置产物：`dist/TaskPilot_0.2.1/`（onedir，204 文件，约 101MB）、`dist/TaskPilot_0.2.1_win64_portable.zip`（42,141,479 B）。
+- **构建**：`python -m PyInstaller --noconfirm --clean --windowed --name TaskPilot_0.2.1 main.py`，PyInstaller 6.22.3 + Python 3.14.6 + Win10 Home 19045，exit 0，耗时约 155s。无外部资源依赖（全仓 `sys._MEIPASS` 核查为空），未使用 `--add-data`。
+- **测试（发布验证，非 unittest）**：
+  - EXE 冒烟：临时 `TASKPILOT_DATA_DIR` 启动 → 进程存活（PID 7264）→ `taskpilot.db`（118,784 B）与 `logs/taskpilot.log`（1,453 B）生成 → schema v9 建库日志 + 5 路事件订阅 + 调度 fail-closed 门控（每 5s WARNING）+ 通知抑制合并 → `taskkill //F` 终止，`tasklist` 归 0 → 临时目录清理。无 ERROR/traceback/闪退。
+  - 产物 SHA-256 真实计算：EXE `ef61ce6216a3495bd939dfd324c58a5c8b180ec7c40d6ffa50a29a6b4b014e1f`；zip `51e99974ab038052236ec262efd0ab86c62f7dfd2ff0dcca594ee0a152af9422`。
+  - 全量回归（unittest discover，后台 proc_543）：结果见 `docs/test_logs/test_TP-REL-001_20261224.log`。
+  - 版本相关套件回归：74 项仅既有 4 项 UI 基线失败（无新增）。
+- **交付物**：`docs/development_tasks/TP-REL-001_实现说明.md`、`docs/test_logs/test_TP-REL-001_20261224.log`、`docs/ai_handoff/qwen_to_chatgpt/H-013-TP-REL-001-实现交接.md`、CHANGELOG 0.2.1 候选版条目。
+- **遗留问题**：①安装包（Setup/MSI）未实现，仅 onedir 绿色版+zip；②兼容性矩阵未验证项：干净环境/非管理员/空格路径/杀软误报/断网/升级回滚/DPI 打包态（中文路径为部分验证——本机构建与冒烟路径含中文，正常）；③真实企微发送未实现（Mock，SIMULATED 强标注）；④真实平台带 Key 联调挂阻塞（密钥待安全渠道）；⑤外部 IM 渠道挂阻塞；⑥自动更新未实现（服务器未上线，诊断 `not_configured`）；⑦既有 4 项 UI 基线失败。
+- **验收口径**：本阶段为**本地开发完成**，0.2.1 为**候选版本**，**未宣称正式发布或验收通过**。总路线 11 阶段本地开发全部完成，等待用户确认后统一提交 Git，再由 ChatGPT 独立总验收。

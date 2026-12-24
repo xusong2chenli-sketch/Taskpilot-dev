@@ -676,7 +676,10 @@ class SxjobPaginationGuardTests(_R3SxBase):
         self.assertIn("不标记成功", text)
 
     def test_two_platform_rate_limit_isolated(self):
-        """sxjob 限流重试状态不影响 hnwb 客户端（实例私有，无共享全局）。"""
+        """sxjob 限流重试状态不影响 hnwb 客户端（实例私有，无共享全局）。
+
+        TP-API-002 修订：hnwb 客户端已对齐退避重试（默认 max_retries=3），
+        本用例改为验证两平台客户端重试配置各自独立、互不串扰。"""
         from taskpilot.adapters.real_api_adapter import HnwbReadonlyClient
         self.state.arm("429", times=99)
         sx_client = SxjobReadonlyClient(self.base, TEST_KEY_SX, timeout=5,
@@ -684,8 +687,8 @@ class SxjobPaginationGuardTests(_R3SxBase):
         with self.assertRaises(SyncError):
             sx_client.job_list()
         hnwb_client = HnwbReadonlyClient("http://127.0.0.1:1", "demo-key", timeout=0.2)
-        # hnwb 客户端独立实例：无 sxjob 限流状态残留（构造与属性互不影响）
-        self.assertFalse(hasattr(hnwb_client, "max_retries"))
+        # 实例私有配置：sxjob 的 max_retries=1 不影响 hnwb 默认值（无共享状态）
+        self.assertEqual(hnwb_client.max_retries, 3)
         self.assertEqual(sx_client.max_retries, 1)
 
 

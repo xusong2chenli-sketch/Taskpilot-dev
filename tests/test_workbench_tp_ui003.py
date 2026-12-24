@@ -241,13 +241,18 @@ class PlatformStateTests(WorkbenchBase):
 
 class SystemStateTests(WorkbenchBase):
     def test_truthful_defaults(self):
-        st = self.svc.get_system_states()
+        # TP-LIC-001：授权格改为读取真实校验状态，本用例固定占位模式（无密钥）验证
+        import unittest.mock as _mock
+        with _mock.patch.dict(os.environ, {}, clear=True):
+            os.environ.pop("TASKPILOT_LICENSE_SECRET", None)
+            os.environ.pop("TASKPILOT_LICENSE_SECRET_FILE", None)
+            st = self.svc.get_system_states()
         self.assertFalse(st["node"]["ok"])          # 未配置节点
         self.assertTrue(st["database"]["ok"])
         self.assertFalse(st["sender"]["ok"])        # 真实发送未接入
         self.assertIn("模拟", st["sender"]["note"])
-        self.assertFalse(st["license"]["ok"])       # 授权未接入
-        self.assertIn("未接入", st["license"]["note"])
+        self.assertFalse(st["license"]["ok"])       # 占位模式不得谎报已授权
+        self.assertIn("占位", st["license"]["note"])
         self.assertFalse(st["sync"]["ok"])          # 两平台均未验证
 
     def test_node_configured_reflected(self):

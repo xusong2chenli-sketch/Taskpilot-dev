@@ -78,6 +78,22 @@ class SettingsService:
     def get_claim_timeout(self) -> int:
         return self._get_int_setting(self.CLAIM_TIMEOUT_KEY, self.DEFAULT_CLAIM_TIMEOUT, 10, 86400)
 
+    # ---- TP-SEC-001：授权强制校验开关 ----
+    # 默认关闭（开发测试模式：占位授权不拦截任务执行，不影响既有测试与功能）。
+    # 开启后：调度器每轮执行前校验软件授权状态，未授权/校验异常一律拦截（fail closed）。
+    ENFORCE_LICENSE_KEY = "enforce_license_gate"
+
+    def get_enforce_license(self) -> bool:
+        raw = self.repo.get_setting(self.ENFORCE_LICENSE_KEY)
+        return str(raw or "").strip().lower() in ("1", "true", "on", "yes")
+
+    def set_enforce_license(self, enabled) -> bool:
+        value = bool(enabled)
+        self.repo.set_setting(self.ENFORCE_LICENSE_KEY, "1" if value else "0")
+        logger.info("授权强制校验开关已%s（发送门控%s生效）",
+                    "开启" if value else "关闭", "即将" if value else "已取消")
+        return value
+
     def ensure_app_defaults(self) -> None:
         """应用启动时写入默认配置（仅缺失时写，不覆盖用户已有设置）。"""
         if self.repo.get_setting(self.MAX_RETRIES_KEY) is None:

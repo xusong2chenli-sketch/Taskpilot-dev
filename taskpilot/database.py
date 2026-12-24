@@ -148,6 +148,35 @@ CREATE TABLE IF NOT EXISTS sync_status_logs (
  FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_sync_status_task ON sync_status_logs(task_id);
+-- TP-SET-001 v8：配置变更审计（键/分类/变更前后掩码值/结果/时间，追加式不删除）。
+CREATE TABLE IF NOT EXISTS config_change_logs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ key TEXT NOT NULL,
+ category TEXT NOT NULL DEFAULT 'general',
+ from_value TEXT NOT NULL DEFAULT '',
+ to_value TEXT NOT NULL DEFAULT '',
+ result TEXT NOT NULL DEFAULT 'success',
+ detail TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_config_change_key ON config_change_logs(key);
+-- TP-NOTIFY-001 v9：应用内/系统通知记录（追加式；敏感内容入库前已脱敏截断）。
+CREATE TABLE IF NOT EXISTS notifications (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ category TEXT NOT NULL,
+ event_level TEXT NOT NULL DEFAULT 'info',
+ title TEXT NOT NULL DEFAULT '',
+ body TEXT NOT NULL DEFAULT '',
+ dedup_key TEXT NOT NULL,
+ channels TEXT NOT NULL DEFAULT '[]',
+ status TEXT NOT NULL DEFAULT 'pending',
+ extra TEXT NOT NULL DEFAULT '{}',
+ suppress_count INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ shown_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_notify_status ON notifications(status, id);
+CREATE INDEX IF NOT EXISTS idx_notify_dedup ON notifications(dedup_key, created_at);
 """
 
 class Database:

@@ -22,6 +22,7 @@ OpenAPI 根：https://www.hnwb.net/openapi
 """
 import json
 import logging
+import random
 import socket
 import time
 import urllib.error
@@ -138,52 +139,95 @@ class HnwbReadonlyClient:
     错误分类：401/403/业务码90002→AUTH；429→SERVER（限流，消息标注）；
     其他 HTTP→SERVER；超时/连接失败→NETWORK；坏 JSON/结构非法→FORMAT。
     所有异常消息不含 API Key。
+
+    TP-API-002：退避重试对齐 sxjob（sxjob_api_adapter.py:134-204 同口径）——
+    仅对 429/5xx/网络类可重试错误做有上限指数退避＋抖动，Retry-After 优先；
+    AUTH/FORMAT/业务错误码一律不重试（重试无意义且放大无效流量）。
     """
 
     def __init__(self, base_url: str = DEFAULT_BASE_URL, api_key: str = "",
-                 timeout: float = 10.0):
+                 timeout: float = 10.0, max_retries: int = 3,
+                 backoff_base: float = 0.5, backoff_cap: float = 8.0):
         self.base_url = str(base_url or DEFAULT_BASE_URL).rstrip("/")
         self._api_key = str(api_key or "")
         self.timeout = float(timeout)
+        self.max_retries = max(0, int(max_retries))
+        self.backoff_base = max(0.0, float(backoff_base))
+        self.backoff_cap = max(0.0, float(backoff_cap))
 
     def _get(self, path: str, params: Optional[dict] = None) -> dict:
-        """只读 GET。params 只含业务参数，**绝不包含 API Key**。"""
+        """只读 GET（含 API-002 退避重试）。params 只含业务参数，**绝不包含 API Key**。"""
         url = self.base_url + path
         if params:
             url += "?" + urllib.parse.urlencode(params)
         headers = {"Accept": "application/json", "X-Api-Key": self._api_key}
-        req = urllib.request.Request(url, headers=headers, method="GET")
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read()
-        except urllib.error.HTTPError as e:
-            detail = ""
+        last_err: Optional[SyncError] = None
+        for attempt in range(self.max_retries + 1):
+            req = urllib.request.Request(url, headers=headers, method="GET")
+            retry_after = None
             try:
-                payload = json.loads(e.read().decode("utf-8", errors="replace"))
-                if isinstance(payload, dict):
-                    err = payload.get("error")
-                    # R3 §2：HTTP 错误响应体可能回显敏感内容，统一文本脱敏
-                    detail = sanitize_text(payload.get("message")
-                                           or (err.get("message", "") if isinstance(err, dict) else ""))
-            except Exception:
-                pass
-            if e.code in (401, 403):
-                kind = SyncErrorKind.AUTH
-            elif e.code == RATE_LIMIT_STATUS:
-                raise SyncError(SyncErrorKind.SERVER,
-                                f"HTTP 429：平台限流，请稍后重试（{detail or '无详情'}）") from None
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    raw = resp.read()
+            except urllib.error.HTTPError as e:
+                detail = ""
+                try:
+                    payload = json.loads(e.read().decode("utf-8", errors="replace"))
+                    if isinstance(payload, dict):
+                        err = payload.get("error")
+                        # R3 §2：HTTP 错误响应体可能回显敏感内容，统一文本脱敏
+                        detail = sanitize_text(payload.get("message")
+                                               or (err.get("message", "") if isinstance(err, dict) else ""))
+                except Exception:
+                    pass
+                if e.code in (401, 403):
+                    raise SyncError(SyncErrorKind.AUTH,
+                                    f"HTTP {e.code}：{detail or '服务端错误'}") from None
+                if e.code == RATE_LIMIT_STATUS:
+                    retry_after = self._parse_retry_after(e.headers)
+                    last_err = SyncError(SyncErrorKind.SERVER,
+                                         f"HTTP 429：平台限流，请稍后重试（{detail or '无详情'}）")
+                elif 500 <= e.code < 600:
+                    last_err = SyncError(SyncErrorKind.SERVER,
+                                         f"HTTP {e.code}：{detail or '服务端错误'}")
+                else:
+                    raise SyncError(SyncErrorKind.SERVER,
+                                    f"HTTP {e.code}：{detail or '服务端错误'}") from None
+            except (socket.timeout, TimeoutError):
+                last_err = SyncError(SyncErrorKind.NETWORK, f"网络超时（{self.timeout} 秒）")
+            except urllib.error.URLError as e:
+                reason = getattr(e, "reason", e)
+                if isinstance(reason, (socket.timeout, TimeoutError)):
+                    last_err = SyncError(SyncErrorKind.NETWORK, f"网络超时（{self.timeout} 秒）")
+                else:
+                    last_err = SyncError(SyncErrorKind.NETWORK, f"网络错误：{sanitize_text(reason)}")
+            except OSError as e:
+                last_err = SyncError(SyncErrorKind.NETWORK, f"网络错误：{sanitize_text(e)}")
             else:
-                kind = SyncErrorKind.SERVER
-            raise SyncError(kind, f"HTTP {e.code}：{detail or '服务端错误'}") from None
-        except (socket.timeout, TimeoutError):
-            raise SyncError(SyncErrorKind.NETWORK, f"网络超时（{self.timeout} 秒）") from None
-        except urllib.error.URLError as e:
-            reason = getattr(e, "reason", e)
-            if isinstance(reason, (socket.timeout, TimeoutError)):
-                raise SyncError(SyncErrorKind.NETWORK, f"网络超时（{self.timeout} 秒）") from None
-            raise SyncError(SyncErrorKind.NETWORK, f"网络错误：{sanitize_text(reason)}") from None
-        except OSError as e:
-            raise SyncError(SyncErrorKind.NETWORK, f"网络错误：{sanitize_text(e)}") from None
+                return self._parse_payload(raw)
+            # ---- 可重试错误：有上限指数退避＋抖动；Retry-After 优先 ----
+            if attempt >= self.max_retries:
+                raise SyncError(last_err.kind,
+                                f"{last_err}（已重试 {attempt} 次仍失败，放弃本次请求）") from None
+            if retry_after is not None and retry_after > self.backoff_cap:
+                raise SyncError(last_err.kind,
+                                f"{last_err}（平台 Retry-After={retry_after:g} 秒，超过退避上限 "
+                                f"{self.backoff_cap:g} 秒：放弃重试，请稍后重新同步）") from None
+            if retry_after is not None:
+                delay = min(float(retry_after), self.backoff_cap)
+            else:
+                delay = min(self.backoff_base * (2 ** attempt), self.backoff_cap)
+            delay += random.uniform(0, 0.3)   # 随机抖动，避免多客户端同步重试
+            logger.warning("hnwb 请求失败（第 %s 次尝试）：%s；%.2f 秒后重试",
+                           attempt + 1, last_err, delay)
+            time.sleep(delay)
+        raise last_err  # 理论不可达（循环内必返回或抛出）
+
+    def _parse_payload(self, raw: bytes) -> dict:
+        """响应体解析与业务码校验（FORMAT/AUTH/SERVER 业务错误一律不重试）。
+
+        成功码口径（待真实样例裁定，见 API契约与阻塞项清单_TP-API-002.md）：
+        文档描述 code=0 为成功；既有保守行为同时接受 200。未知业务码按
+        SERVER 处理（不猜测语义）。"""
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -200,6 +244,21 @@ class HnwbReadonlyClient:
             raise SyncError(SyncErrorKind.SERVER,
                             f"平台业务错误（code={code}）：{sanitize_text(payload.get('message')) or '无详情'}")
         return payload
+
+    @staticmethod
+    def _parse_retry_after(headers) -> Optional[float]:
+        """解析 Retry-After（秒数形式）；HTTP-date/非法值 → None（回退指数退避）。"""
+        try:
+            value = headers.get("Retry-After") if headers is not None else None
+        except Exception:
+            return None
+        if value is None:
+            return None
+        try:
+            seconds = float(str(value).strip())
+        except (TypeError, ValueError):
+            return None
+        return seconds if seconds >= 0 else None
 
     # ---- 只读接口（路径以任务书/OpenAPI 为准） ----
     def task_list(self, limit: int = DEFAULT_PAGE_LIMIT, offset: int = 0,
@@ -286,11 +345,18 @@ class RealApiAdapter(TaskSourceAdapter):
                  timeout: float = 10.0, page_limit: int = DEFAULT_PAGE_LIMIT,
                  client: Optional[HnwbReadonlyClient] = None,
                  group_mapping=None, repo=None, detail_interval: float = 0.2,
-                 list_interval: float = 0.2):
+                 list_interval: float = 0.2, max_records: int = 20000,
+                 max_retries: int = 3, backoff_base: float = 0.5,
+                 backoff_cap: float = 8.0):
         self.base_url = str(base_url or DEFAULT_BASE_URL).rstrip("/")
         self._api_key = str(api_key or "")
         self.page_limit = max(1, min(100, int(page_limit)))
-        self.client = client or HnwbReadonlyClient(self.base_url, self._api_key, timeout=timeout)
+        self.client = client or HnwbReadonlyClient(
+            self.base_url, self._api_key, timeout=timeout,
+            max_retries=max_retries, backoff_base=backoff_base,
+            backoff_cap=backoff_cap)
+        # TP-API-002：单次拉取记录数保护上限（对齐 sxjob，超限明确报错不静默截断）
+        self.max_records = max(1, int(max_records))
         self.last_max_updated_at: Optional[str] = None
         # TP-API-001-R2：人工群映射服务（缺省按 repo 自建；无 repo 时未映射一律待处理）
         self.group_mapping = group_mapping
@@ -322,22 +388,74 @@ class RealApiAdapter(TaskSourceAdapter):
         - 串行＋detail_interval 请求间隔限流（§二.9）；去重由引擎 external_id 保证；
         - 分页终止条件（保守）：返回条数 < limit，或达到 MAX_PAGES。
           **真实分页语义未经真实 API 验证，不得据本地桩宣称真实分页成功**。
+
+        TP-API-002 分页保护（对齐 sxjob R3 §5 同口径，tests/test_tp_api_002.py）：
+        - 单页失败（客户端重试耗尽）→ 抛 SyncError 附部分进度诊断
+          （已完成页数/已获取条数/offset），**绝不返回部分列表冒充全量成功**；
+        - offset 回显校验：响应 data.offset 为整数且 ≠ 请求 offset → FORMAT
+          （hnwb 分页语义待真实验证，仅在响应确实回显 offset 时才校验）；
+        - 重复页检测：相邻满页整页 ID 序列一致 → FORMAT（防死循环重复拉取）；
+        - 跨页重复 ID：去重跳过＋计数告警（不重复入库）；
+        - max_records 超限 → 明确报错（不静默截断冒充全量）。
         """
         # 未配置 Key 时绝不发请求（防止空鉴权打到真实平台；旧占位语义豁免见测试说明）
         if not self._api_key and self.client._api_key == "":
             raise SyncError(SyncErrorKind.FORMAT,
                             "真实平台 API Key 未配置：请先在平台数据同步页保存地址与 Key（只读模式）")
         raw_items: list = []
+        seen_ids: set = set()
+        dup_skipped = 0
         offset = 0
+        pages_done = 0
+        prev_page_ids = None
         for _page in range(MAX_PAGES):
-            payload = self.client.task_list(limit=self.page_limit, offset=offset)
+            try:
+                payload = self.client.task_list(limit=self.page_limit, offset=offset)
+            except SyncError as e:
+                raise SyncError(e.kind,
+                                f"hnwb 分页拉取失败（已完成 {pages_done} 页、获取 {len(raw_items)} 条，"
+                                f"offset={offset}）：{e}；本批不标记成功，"
+                                "请稍后重新同步（引擎去重保证安全重试）") from None
+            data = payload.get("data")
+            # offset 回显校验（仅当响应回显整数 offset 时；缺失跳过——分页语义待验证）
+            if isinstance(data, dict):
+                echoed = data.get("offset")
+                if isinstance(echoed, int) and echoed != offset:
+                    raise SyncError(SyncErrorKind.FORMAT,
+                                    f"hnwb 分页 offset 未前进：请求 {offset}，响应回显 {echoed}"
+                                    "（分页异常，终止拉取，不标记成功）")
             items = extract_list_payload(payload, "data", "list", "rows", "items", "tasks")
-            raw_items.extend(items)
+            # 重复页检测：相邻满页整页 ID 序列一致 → 平台分页未前进
+            page_ids = [str(it.get("id", "") or "") if isinstance(it, dict) else ""
+                        for it in items]
+            if (page_ids and prev_page_ids is not None and page_ids == prev_page_ids
+                    and len(items) >= self.page_limit):
+                raise SyncError(SyncErrorKind.FORMAT,
+                                f"hnwb 检测到重复页（offset={offset} 整页 ID 序列与上一页相同）："
+                                "终止拉取，不标记成功")
+            prev_page_ids = page_ids
+            for item in items:
+                if isinstance(item, dict):
+                    iid = str(item.get("id", "") or "")
+                    if iid:
+                        if iid in seen_ids:
+                            dup_skipped += 1
+                            continue
+                        seen_ids.add(iid)
+                raw_items.append(item)
+            pages_done += 1
+            if len(raw_items) > self.max_records:
+                raise SyncError(SyncErrorKind.FORMAT,
+                                f"hnwb 单次拉取记录数超过保护上限 {self.max_records}"
+                                f"（已获取 {len(raw_items)} 条）：终止拉取，不标记成功；"
+                                "请缩小拉取范围或联系维护者调整上限")
             if len(items) < self.page_limit:
                 break
             offset += self.page_limit
             if self.list_interval > 0:
                 time.sleep(self.list_interval)   # R3 §5 列表页间节流
+        if dup_skipped:
+            logger.warning("hnwb 分页拉取发现 %s 条重复 ID，已去重跳过（不重复入库）", dup_skipped)
         records: list[dict] = []
         for raw in raw_items:
             if not isinstance(raw, dict):

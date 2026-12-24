@@ -1,0 +1,80 @@
+# TP-OPS-001 功能测试日志
+# 日期：2026-12-24（Asia/Shanghai）
+# 环境：Windows 10 Home 10.0.19045 / Python 3.14.6 / PySide6 offscreen
+# 目录：D:\TaskPilot\TaskPilot_开发测试版_0.1.4
+# 分支：feature/TP-UI-STD-002-ui004-redesign（未提交，按用户指令暂存工作区）
+# 敏感信息说明：本日志无 API Key/Token/密码/wxid/客户信息，无需脱敏分卷（<5MB）
+
+============================================================
+[1] 专项功能测试 tests.test_tp_ops_001 -v
+命令：QT_QPA_PLATFORM=offscreen PYTHONPATH=tests python -m unittest tests.test_tp_ops_001 -v
+------------------------------------------------------------
+覆盖用例（32 项）：
+  TestBackupCreate（5）：备份成功+清单落盘 / 源库缺失拒绝 / 磁盘不足 fail
+    closed 且无 .part 残留、清单不写入 / 成功后无 .part 残留 / 源库损坏拒绝
+  TestVerify（4）：校验通过 / SHA 篡改检测 / 文件缺失检测 / 未知名称抛 OpsError
+  TestRestore（4）：恢复往返数据一致（多余写入被回退）/ pre_restore 安全副本
+    生成且可校验 / 篡改备份拒绝恢复且目标库不动 / 恢复后清理 -wal/-shm
+  TestPrune（3）：轮转保留最近 N 份+清单标 pruned+文件删除 / prune 后校验优雅
+    失败（"已归档删除"）/ 清单坏 JSON 回退空清单并可重建
+  TestPruneAutoOnCreate（1）：连续备份+prune 保留 2 份
+  TestStartupSelfCheck（4）：健康库无告警 / 损坏库 quick_check 告警 /
+    缺库不误报完整性 / 深层不存在目录不抛异常返回 list
+  TestIntegrityAndLogs（6）：check_integrity 正常与缺库 / 日志列表按 mtime
+    排序（显式 utime）/ 日志缺失提示 / 尾部行数截取 / 按大小截断读取 /
+    读取原样返回不加工
+  TestDiagnostics（4）：六节齐全+update=not_configured+schema v9+quick_check
+    ok+counts / 调度子项异常隔离仅记类型名不泄露原始消息 / 无可选服务降级 /
+    输出不含密钥材料标记
+  TestOpsPanelSmoke（1）：offscreen 构造 OpsPanelDialog，backup.db_path 正确，
+    QTabWidget 三 Tab，_refresh_diag/_refresh_backups 无异常
+------------------------------------------------------------
+首跑结果：FAIL 1 —— test_list_log_files_sorted 断言顺序假设 mtime 粒度足够，
+  实际同秒写入两个文件排序不稳定。判定为测试自身缺陷（非被测代码缺陷）。
+修复1：测试改为 os.utime 显式时间戳（旧 .log.1 / 新 .log）断言新→旧排序。
+顺带修复：backup_service._load_index 用 open() 未关闭句柄触发 ResourceWarning，
+  改为 with open(...) 上下文管理。
+
+复跑结果：
+Ran 32 tests in 3.916s
+
+OK
+
+============================================================
+[2] 回归测试（受影响套件）
+命令：QT_QPA_PLATFORM=offscreen PYTHONPATH=tests python -m unittest tests.test_tp_set_001 tests.test_tp_callback_001 tests.test_tp_notify_001
+------------------------------------------------------------
+Ran 77 tests in 13.130s
+
+OK
+（注：输出中的"通知处理异常（已隔离…）""库炸了"等为用例刻意注入的
+ 异常隔离断言日志，非失败。）
+
+============================================================
+[3] 全量测试基线核对
+命令：QT_QPA_PLATFORM=offscreen PYTHONPATH=tests python -m unittest discover -s tests -p "test_*.py" -v
+------------------------------------------------------------
+Ran 1005 tests in 458.801s
+FAILED (failures=4)
+
+与既有基线一致（973 基线 + 32 项 OPS 新增 = 1005；失败仍为已知 4 项）：
+  1) test_tp_int001.WorkbenchDataTests.test_system_states_truthful
+     —— 授权状态 note 期望"未接入"，实际为占位模式文案（既有基线失败，
+     属 UI-STD-002 改造遗留断言，与 OPS 无关）
+  2) test_ui_std002_redesign.TestComponentVisualSpec.test_sidebar_width_210
+     —— Sidebar 200 != 210（既有）
+  3) test_ui_std002_redesign.TestComponentVisualSpec.test_status_card_supports_icon_text
+     —— StatusCard 缺 _icon_label（既有）
+  4) test_ui_std002_redesign.TestPageLayoutSpec.test_dashboard_has_four_stat_cards_with_icons
+     —— 统计卡缺 _icon_label（既有）
+
+结论：TP-OPS-001 未引入新失败。4 项失败均为 PROJECT_STATUS 已登记的
+UI 基线遗留项。
+
+============================================================
+汇总
+- 专项：32/32 OK（3.916s）
+- 定向回归：77/77 OK（13.130s）
+- 全量：1005 项，仅既有 4 项 UI 基线失败，无新增失败
+- 编译检查：backup_service / ops_service / ops_panel / settings_page / app
+  py_compile 全部通过

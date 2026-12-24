@@ -1,0 +1,50 @@
+# TP-CALLBACK-001 测试日志
+
+- 任务编号：TP-CALLBACK-001（内部事件/回调契约）
+- 执行时间：2026-12-24（Asia/Shanghai）
+- Git 分支：feature/TP-UI-STD-002-ui004-redesign
+- 本地 HEAD（完整 40 位）：6f7f8becbb6d67ba786c23e90b7253093e31b6e8
+- 工作区状态：本阶段改动未提交（按用户要求全部开发完成确认后统一提交）
+- 执行环境：Windows 10 Home / Python（项目默认解释器）/ unittest（无 pytest）
+- 脱敏声明：本日志不含任何真实凭据；测试用敏感样例为合成串（sk-cb001-…），
+  且仅以"已按脱敏规则处理"的结论形式记录，不复述脱敏前原文。
+
+## 1. 专项套件（事件契约覆盖）
+
+命令：PYTHONPATH=tests python -m unittest tests.test_tp_callback_001 -v
+
+结果：**Ran 26 tests — OK（26/26 通过）**
+
+覆盖矩阵（与事件契约 §5 对应）：
+- 订阅/退订/通配订阅/非法参数拒绝（SubscribeTests ×3）
+- 错误隔离：坏订阅方不影响好订阅方与 publish 返回值；异常记录脱敏（IsolationTests ×2，含重入保护）
+- 防重复触发：同 event_id 二次 publish 幂等丢弃（duplicate）；非法事件拒绝；版本单调（IdempotencyTests ×3）
+- 载荷脱敏：键剔除（api_key/password/authorization）+ 字符串值内嵌凭据形态扫描（RedactionTests ×2）
+- 同步发布口径：completed 计数含 simulated 标注 / failed 原因脱敏 / busy 不发 / 未注入总线零行为变化 / 回调异常不回滚同步事务（SyncEmitTests ×5）
+- 调度发布口径：逐任务 task.status_changed + 进入发送环节才发 task.send.result / 拦截任务无发送事件 / 发送器异常 needs_review 脱敏 / 节点门控与授权门控 system.error / 回调异常任务事务不受影响 / 未注入零变化（SchedulerEmitTests ×7）
+- 授权迁移才发布 license.state_changed（LicenseEmitTests ×1）
+- 模拟 Webhook 转发层：重试后成功 / 耗尽落 pending / event_id 幂等（ForwarderTests ×3）
+
+## 2. 受影响套件回归
+
+命令：PYTHONPATH=tests python -m unittest tests.test_api_sync tests.test_scheduler_extended tests.test_tp001r3 tests.test_tp_api_002
+
+结果：**Ran 172 tests — OK**（同步与调度接入点改动未破坏既有行为）
+
+## 3. 全量回归
+
+命令：PYTHONPATH=tests python -m unittest discover -s tests -t . -p "test_*.py"
+
+结果：**Ran 943 tests — FAILED (failures=4)**
+
+- 基线：917（TP-API-002 收尾后）+ 本轮新增 26 = 943，数量吻合。
+- 4 项失败与既有已知遗留完全一致（归属 TP-UI 线，非本轮引入）：
+  1. test_tp_int001.WorkbenchDataTests.test_system_states_truthful
+  2. test_ui_std002_redesign（侧栏宽度断言）
+  3. test_ui_std002_redesign（StatusCard _icon_label ×2）
+- 复核：单跑 test_system_states_truthful 仍为同一失败信息，确认与本轮修改文件不相交（本轮仅新增 event_bus.py、回调测试，及对 sync_service/scheduler 的可选注入改动）。
+
+## 4. 结论
+
+TP-CALLBACK-001 本地功能验收通过（专项 26/26、受影响回归 172/172、全量无新增失败）。
+外部真实 Webhook 未接入（对端契约缺失，挂阻塞），WebhookForwarder 为模拟适配层。

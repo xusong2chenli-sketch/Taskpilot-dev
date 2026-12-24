@@ -282,9 +282,9 @@ class TestVersionNumber(unittest.TestCase):
     """测试版本号正确（TP-UI-STD-002 §7）。"""
 
     def test_app_version_is_0_2_0(self):
-        """APP_VERSION 应为 0.2.0。"""
+        """APP_VERSION 应为 0.2.1（候选版，含后续阶段）。"""
         from taskpilot.config import APP_VERSION
-        self.assertEqual(APP_VERSION, "0.2.0", "版本号应为 0.2.0")
+        self.assertEqual(APP_VERSION, "0.2.1", "版本号应为 0.2.1")
 
 
 if __name__ == "__main__":

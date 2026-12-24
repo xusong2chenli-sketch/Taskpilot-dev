@@ -178,6 +178,11 @@ QLabel#TopBarChipOk {{ color: {SUCCESS}; font-size: 11px; padding: 3px 8px;
 QLabel#TopBarChipErr {{ color: {DANGER}; font-size: 11px; padding: 3px 8px;
     background: {DANGER_BG}; border: 1px solid {DANGER}; border-radius: 4px; }}
 QLabel#TopBarTime {{ color: {TEXT_SECONDARY}; font-size: 12px; font-weight: 500; padding: 2px 4px; }}
+/* TP-NOTIFY-001：通知铃铛与未读徽标 */
+QPushButton#TopBarBell {{ border: none; background: transparent; font-size: 16px; padding: 2px 6px; }}
+QPushButton#TopBarBell:hover {{ background: rgba(255,255,255,0.65); border-radius: 6px; }}
+QLabel#TopBarBellBadge {{ color: #FFFFFF; background: {DANGER}; font-size: 10px; font-weight: bold;
+    border-radius: 8px; padding: 1px 5px; margin-left: -6px; margin-top: -8px; }}
 
 /* ---- 进度条（TP-UI-STD-002：粗圆角进度条） ---- */
 QProgressBar {{

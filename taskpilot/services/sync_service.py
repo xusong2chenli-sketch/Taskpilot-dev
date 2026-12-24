@@ -117,7 +117,7 @@ class SyncService:
 
     def __init__(self, repo: TaskRepository, adapter: Optional[TaskSourceAdapter] = None,
                  node_service: Optional[NodeService] = None,
-                 api_config=None, task_group=None, status_service=None):
+                 api_config=None, task_group=None, status_service=None, events=None):
         self.repo = repo
         self.adapter = adapter
         # 0.1.4 单机单节点：同步导入必须与本机唯一节点 wxid 精确匹配（P0-03）
@@ -135,8 +135,19 @@ class SyncService:
         self.api_config = api_config
         self.task_group = task_group
         self.status_service = status_service
+        # TP-CALLBACK-001：可选事件总线（缺省 None＝零行为变化，不发布任何事件）
+        self.events = events
         # 同一时间禁止重复启动多个同步任务（服务层互斥；workers 另有 _busy 防重入）
         self._sync_lock = threading.Lock()
+
+    def _emit(self, event_type: str, payload: dict):
+        """TP-CALLBACK-001：发布同步事件（未注入总线即空操作；发布异常绝不影响同步）。"""
+        if self.events is None:
+            return
+        try:
+            self.events.publish_simple(event_type, "sync", payload)
+        except Exception as exc:  # noqa: BLE001 —— 事件发布失败不得破坏同步结果
+            logger.error("事件发布失败（不影响同步本身）：%s", exc)
 
     def _node_change_locked(self) -> bool:
         """节点修改进行中（0.1.5 互斥锁存在）：导入拒绝，避免半配置态入库。"""
@@ -474,6 +485,20 @@ class SyncService:
             self.api_config.record_sync_result(result, error=error_text)
         except Exception as e:
             logger.error("记录最近同步结果失败（不影响同步本身）：%s", e)
+        # TP-CALLBACK-001：同步完成后发布事件（busy 互斥跳过不发；失败发 failed）。
+        # 事件负载只取计数与已脱敏错误摘要，不含原始报文。
+        if self.events is not None and not result.get("busy"):
+            summary = {k: result.get(k, 0) for k in
+                       ("fetched", "inserted", "updated", "failed", "skipped",
+                        "skipped_duplicate", "status_changes") if k in result}
+            summary["simulated"] = bool(result.get("simulated"))
+            if result.get("failed"):
+                summary["errors"] = [{"kind": str(e.get("kind", "")),
+                                      "reason": str(e.get("reason", ""))[:200]}
+                                     for e in result.get("errors", [])[:3]]
+                self._emit("task.sync.failed", summary)
+            else:
+                self._emit("task.sync.completed", summary)
         return result
 
     def _sync_now_locked(self) -> dict:
@@ -497,6 +522,13 @@ class SyncService:
                     "fetched": 0, "failed": 1, "skipped_duplicate": 0, "skipped_format": 0,
                     "skipped_node_change": 0,
                     "errors": [{"kind": e.kind.value, "reason": _sanitized_reason(e)}],
+                    "simulated": self.adapter.simulated}
+        except Exception as e:
+            logger.error("同步拉取异常（fetch_tasks 抛出 %s）：%s", type(e).__name__, e)
+            return {"inserted": 0, "skipped": 0, "skipped_wxid_mismatch": 0, "skipped_wxid_empty": 0,
+                    "fetched": 0, "failed": 1, "skipped_duplicate": 0, "skipped_format": 0,
+                    "skipped_node_change": 0,
+                    "errors": [{"kind": SyncErrorKind.NETWORK.value, "reason": str(e)}],
                     "simulated": self.adapter.simulated}
         if not isinstance(records, list):
             logger.warning("同步失败：适配器返回数据不是列表")

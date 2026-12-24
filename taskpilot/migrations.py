@@ -24,6 +24,11 @@
   sync_status_logs（外部状态变化日志：来源/时间/前后状态/原因）；
   app_settings 补播 api_config / api_task_group_config 默认 JSON 键（已存在不覆盖）。
   tasks/send_logs/send_executions/review_logs 一律不动。只增不改不删。
+- v7（0.1.7 TP-ENG-001-R1）：调度引擎状态扩展（cancelled/intercepted），无 DDL。
+- v8（TP-SET-001）：新表 config_change_logs（配置变更审计）；补播 log_level 默认键。
+- v9（TP-NOTIFY-001）：新表 notifications（应用内/系统通知记录，追加式，
+  入库前已脱敏截断）；app_settings 补播 notify_config 默认 JSON 键（已存在不覆盖）。
+  既有表与数据一律不动。只增不改不删。
 
 迁移规则：
 - 旧库（user_version=0 且有 tasks 表）识别为 v1，先置 1 再逐级迁移（不得跳级）。
@@ -40,7 +45,7 @@ from .time_utils import business_now_str
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 9
 
 # 节点配置存储约定（0.1.4）：app_settings 单键 JSON，一次 UPSERT 原子写入，
 # 避免多键分写造成崩溃后半配置态。state: unconfigured/configured/pending_confirm。
@@ -265,6 +270,13 @@ def _seed_setting_if_absent(conn: sqlite3.Connection, key: str, default: dict) -
     conn.execute("INSERT INTO app_settings(key,value) VALUES(?,?)",
                  (key, json.dumps(default, ensure_ascii=False)))
 
+def _seed_setting_raw_if_absent(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """幂等补播纯字符串配置键（TP-SET-001）：与 set_setting 写入口径一致，不做 JSON 序列化。"""
+    row = conn.execute("SELECT value FROM app_settings WHERE key=?", (key,)).fetchone()
+    if row is not None:
+        return
+    conn.execute("INSERT INTO app_settings(key,value) VALUES(?,?)", (key, value))
+
 def _migrate_5_to_6(conn: sqlite3.Connection) -> None:
     """v5→v6（TP-016）：外部平台任务同步基础。只增不改不删。
 
@@ -333,9 +345,74 @@ def _migrate_6_to_7(conn: sqlite3.Connection) -> None:
     """
     logger.info("迁移 v6→v7 完成：调度引擎状态扩展（cancelled/intercepted，无 DDL 变更，既有数据保留）")
 
+def _migrate_7_to_8(conn: sqlite3.Connection) -> None:
+    """v7→v8（TP-SET-001）：统一配置管理。
+
+    新表 config_change_logs（配置变更审计：键/分类/变更前后掩码值/结果/时间）。
+    app_settings 补播 log_level 默认键。只增不改不删，既有数据全部保留。
+    """
+    conn.execute("""CREATE TABLE IF NOT EXISTS config_change_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        key TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'general',
+        from_value TEXT NOT NULL DEFAULT '',
+        to_value TEXT NOT NULL DEFAULT '',
+        result TEXT NOT NULL DEFAULT 'success',
+        detail TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_config_change_key ON config_change_logs(key)")
+    _seed_setting_raw_if_absent(conn, "log_level", "INFO")
+    logger.info("迁移 v7→v8 完成：配置变更审计表、log_level 默认键（既有数据保留）")
+
+
+NOTIFY_CONFIG_KEY = "notify_config"
+NOTIFY_CONFIG_DEFAULT = {
+    "version": 1,
+    "enabled": True,
+    "channels": {"in_app": True, "system_tray": True},
+    "categories": {
+        "sync_error": {"enabled": True, "tray": True},
+        "send_success": {"enabled": True, "tray": False},
+        "send_failed": {"enabled": True, "tray": True},
+        "review_pending": {"enabled": True, "tray": True},
+        "license_reminder": {"enabled": True, "tray": True},
+        "system_error": {"enabled": True, "tray": True},
+    },
+    "suppress_window_seconds": 300,
+    "rate_limit_per_minute": 6,
+    "license_reminder_days": 7,
+}
+
+def _migrate_8_to_9(conn: sqlite3.Connection) -> None:
+    """v8→v9（TP-NOTIFY-001）：通知机制。
+
+    新表 notifications（通知记录：分类/级别/脱敏标题正文/去重键/渠道/状态/抑制计数）。
+    app_settings 补播 notify_config 默认 JSON 键。只增不改不删，既有数据全部保留。
+    """
+    conn.execute("""CREATE TABLE IF NOT EXISTS notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL,
+        event_level TEXT NOT NULL DEFAULT 'info',
+        title TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL DEFAULT '',
+        dedup_key TEXT NOT NULL,
+        channels TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'pending',
+        extra TEXT NOT NULL DEFAULT '{}',
+        suppress_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        shown_at TEXT
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_notify_status ON notifications(status, id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_notify_dedup ON notifications(dedup_key, created_at)")
+    _seed_setting_if_absent(conn, NOTIFY_CONFIG_KEY, NOTIFY_CONFIG_DEFAULT)
+    logger.info("迁移 v8→v9 完成：通知记录表、notify_config 默认键（既有数据保留）")
+
 # 迁移登记处：{目标版本: 迁移函数(conn)}
 _MIGRATIONS: dict = {2: _migrate_1_to_2, 3: _migrate_2_to_3, 4: _migrate_3_to_4,
-                     5: _migrate_4_to_5, 6: _migrate_5_to_6, 7: _migrate_6_to_7}
+                     5: _migrate_4_to_5, 6: _migrate_5_to_6, 7: _migrate_6_to_7,
+                     8: _migrate_7_to_8, 9: _migrate_8_to_9}
 
 def apply_migrations(conn: sqlite3.Connection, schema_sql: str) -> int:
     """在已连接数据库上执行版本识别与迁移，返回最终 user_version。
@@ -361,6 +438,10 @@ def apply_migrations(conn: sqlite3.Connection, schema_sql: str) -> int:
             # 0.1.6：新库与升级库一致，补播 API/任务群默认配置键（幂等，不覆盖）
             _seed_setting_if_absent(conn, API_CONFIG_KEY, API_CONFIG_DEFAULT)
             _seed_setting_if_absent(conn, API_TASK_GROUP_CONFIG_KEY, API_TASK_GROUP_CONFIG_DEFAULT)
+            # TP-SET-001：新库同样补播日志级别默认键（纯字符串，不做 JSON 序列化）
+            _seed_setting_raw_if_absent(conn, "log_level", "INFO")
+            # TP-NOTIFY-001：新库补播通知配置默认键
+            _seed_setting_if_absent(conn, NOTIFY_CONFIG_KEY, NOTIFY_CONFIG_DEFAULT)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             logger.info("新建数据库，schema 版本 %s（节点未配置）", SCHEMA_VERSION)
             return SCHEMA_VERSION

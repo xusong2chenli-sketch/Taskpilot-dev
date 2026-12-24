@@ -68,7 +68,7 @@ class IntegrationLoadTests(IntBase):
     """§3-1：R3 模块与 UI-003 服务同载、版本统一。"""
 
     def test_version_is_int1(self):
-        self.assertEqual(APP_VERSION, "0.2.0")
+        self.assertEqual(APP_VERSION, "0.2.1")
 
     def test_r3_modules_and_workbench_coexist(self):
         from taskpilot import security_utils, time_utils  # R3 新增

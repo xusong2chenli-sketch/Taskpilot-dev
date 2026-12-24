@@ -14,6 +14,7 @@ from ...time_utils import business_now
 
 class TopBar(QWidget):
     minimize_requested = Signal()
+    notification_requested = Signal()  # TP-NOTIFY-001：点击铃铛打开通知中心
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -78,6 +79,23 @@ class TopBar(QWidget):
         layout.addWidget(self.version_chip)
         # 弹性空间
         layout.addStretch(1)
+        # TP-NOTIFY-001：通知铃铛（未读徽标由 set_unread 更新）
+        bell_wrap = QWidget()
+        bell_wrap.setObjectName("TopBarBellWrap")
+        bw = QHBoxLayout(bell_wrap)
+        bw.setContentsMargins(0, 0, 0, 0)
+        bw.setSpacing(0)
+        self.notify_button = QPushButton("🔔")
+        self.notify_button.setObjectName("TopBarBell")
+        self.notify_button.setProperty("btnKind", "secondary")
+        self.notify_button.setToolTip("通知中心（同步/发送/授权等应用内通知）")
+        self.notify_button.setCursor(Qt.PointingHandCursor)
+        self.notify_button.clicked.connect(self.notification_requested.emit)
+        self.bell_badge = QLabel("")
+        self.bell_badge.setObjectName("TopBarBellBadge")
+        bw.addWidget(self.notify_button)
+        bw.addWidget(self.bell_badge)
+        layout.addWidget(bell_wrap)
         # 北京时间时钟
         self.time_label = QLabel()
         self.time_label.setObjectName("TopBarTime")
@@ -93,6 +111,19 @@ class TopBar(QWidget):
         self._clock.timeout.connect(self._tick_time)
         self._tick_time()
         self._clock.start()
+
+    def set_unread(self, n: int) -> None:
+        """TP-NOTIFY-001：未读通知数徽标（0 隐藏；>99 显示 99+）。"""
+        try:
+            n = int(n)
+        except (TypeError, ValueError):
+            n = 0
+        if n <= 0:
+            self.bell_badge.setText("")
+            self.bell_badge.setVisible(False)
+        else:
+            self.bell_badge.setText("99+" if n > 99 else str(n))
+            self.bell_badge.setVisible(True)
 
     def _tick_time(self):
         # TP-INT-001 P1：时钟统一展示北京时间（业务时区），不随系统时区漂移

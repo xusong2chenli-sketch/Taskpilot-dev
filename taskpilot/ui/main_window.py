@@ -20,11 +20,16 @@ from ..services.task_group_service import TaskGroupService
 from ..services.group_mapping_service import GroupMappingService  # TP-API-001-R1：外部群标识映射
 from ..services.job_info_service import JobInfoService  # TP-API-001-R1：职位消息
 from ..services.workbench_service import WorkbenchService  # TP-UI-003：工作台只读统计/日志/账簿服务
+from ..services.license_service import LicenseService  # TP-LIC-001：软件授权本地校验
+from ..services.config_service import ConfigService  # TP-SET-001：统一配置管理门面
+from ..services.event_bus import EventBus,publish_license_state_change  # TP-CALLBACK-001：内部事件总线
+from ..services.notify_service import NotificationService  # TP-NOTIFY-001：事件→通知规则引擎
 from ..workers import SchedulerWorker,SyncWorker,BackgroundRunner,PlatformQueryWorker
 # TP-UI-001：统一壳组件与页面（STATUS_LABELS/status_label 唯一定义处迁至 status_badge，
 # 此处导入保持 main_window 命名空间同名，旧测试 patch/引用兼容）
 from .components.sidebar import Sidebar
 from .components.topbar import TopBar
+from .components.notify_center import NotificationDialog  # TP-NOTIFY-001：通知中心
 from .components.status_badge import STATUS_LABELS,status_label
 from .components.feedback import report_error
 from .styles import theme
@@ -509,8 +514,11 @@ class MainWindow(QMainWindow):
         # 0.1.4：唯一节点服务贯穿任务服务/调度/同步（同一实例，规则一致）
         self.node_service=NodeService(repo.db,accounts=self.account_service)
         self.service=TaskService(repo,node_service=self.node_service)
+        # TP-CALLBACK-001/TP-NOTIFY-001：内部事件总线（缺省关闭注入范式——调度/同步
+        # 未传 events 时行为零变化；此处显式注入后，事件仅驱动通知服务落库）
+        self.events=EventBus()
         self.scheduler=TaskScheduler(repo,account_service=self.account_service,settings=self.settings,
-                                     node_service=self.node_service)
+                                     node_service=self.node_service,events=self.events)
         # 0.1.6：外部平台 API 配置与 API 任务群配置（本地持久化，重启保留）
         # TP-API-001-R2（用户要求1/2/7）：双平台独立配置/连接状态/群映射命名空间。
         # self.api_config / self.group_mapping 保持指向 hnwb（既有调用与测试零变化）。
@@ -520,6 +528,11 @@ class MainWindow(QMainWindow):
         # TP-UI-003：工作台只读数据服务（统计/任务列表/详情账簿/平台状态/系统状态/事件日志）。
         # UI 不拼 SQL：全部取数经 WorkbenchService → repository 只读方法。
         self.workbench=WorkbenchService(repo,node_service=self.node_service,api_configs=self.api_configs)
+        # TP-LIC-001：软件授权服务（本地校验，服务器未部署→签发为模拟；只读状态不落库）
+        self.license_service=LicenseService(repo)
+        # TP-SET-001：统一配置门面（校验/掩码/审计；存储复用各既有服务键，不建平行体系）
+        self.config=ConfigService(repo,settings=self.settings,node=self.node_service,
+                                  api_configs=self.api_configs)
         self.task_group=TaskGroupService(repo)
         # TP-API-001-R1：外部群标识（chat_id）映射与群列表/标签缓存服务
         # R2：两平台外部群映射分别存储（external_group_mapping[_sxjob]），不能混用
@@ -530,12 +543,18 @@ class MainWindow(QMainWindow):
         # 否则回退内置 MockTaskAdapter（示例数据，不连接任何外部平台）。
         # R2：每平台独立 SyncService；sxjob 未配置时 adapter=None（不回落模拟数据冒充）。
         self.sync=SyncService(repo, adapter=self._build_sync_adapter(), node_service=self.node_service,
-                              api_config=self.api_config, task_group=self.task_group)
+                              api_config=self.api_config, task_group=self.task_group,
+                              events=self.events)
         self.sync_services={PLATFORM_HNWB:self.sync,
                             PLATFORM_SXJOB:SyncService(repo,adapter=self._build_sync_adapter(PLATFORM_SXJOB),
                                                        node_service=self.node_service,
                                                        api_config=self.api_configs[PLATFORM_SXJOB],
-                                                       task_group=self.task_group)}
+                                                       task_group=self.task_group,
+                                                       events=self.events)}
+        # TP-NOTIFY-001：通知服务订阅事件总线（只写 SQLite，UI 定时器轮询展示，
+        # 回调异常全隔离，通知失败不影响任务执行）
+        self.notify=NotificationService(repo,bus=self.events)
+        self._license_state=None  # 授权状态迁移检测（用于 license.state_changed 发布）
         self._sync_adapter_sig=self._sync_adapter_signature()
         self._sync_adapter_sigs={PLATFORM_SXJOB:self._sync_adapter_signature(PLATFORM_SXJOB)}
         self._last_sync_summary="尚未同步"; self._last_schedule_summary="尚未运行"
@@ -578,6 +597,7 @@ class MainWindow(QMainWindow):
         self.sync_page=self.pages["sync"]; self.settings_page=self.pages["settings"]
         self.sidebar.page_selected.connect(self.switch_page)
         self.topbar.minimize_requested.connect(self.minimize_to_tray)
+        self.topbar.notification_requested.connect(self._open_notification_center)  # TP-NOTIFY-001
         self.dashboard_page.task_detail_requested.connect(self.show_task_detail)
         central=QWidget(); self.setCentralWidget(central)
         root=QHBoxLayout(central); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
@@ -629,6 +649,10 @@ class MainWindow(QMainWindow):
                 or (_sx_cfg.get("auto_sync_enabled",False)
                     and self.sync_services[PLATFORM_SXJOB].adapter is not None)):
             self.sync_timer.start()
+        # TP-NOTIFY-001：通知轮询定时器（每 3 秒取 pending 通知→托盘气泡+刷新铃铛徽标；
+        # UI 主线程轮询，SQLite 短事务读取，不跨线程触碰 Qt 对象）
+        self.notify_timer=QTimer(self); self.notify_timer.setInterval(3000)
+        self.notify_timer.timeout.connect(self._poll_notifications); self.notify_timer.start()
         self._update_auto_sync_button()
         self.refresh()
         self.dashboard_page.refresh()
@@ -665,6 +689,73 @@ class MainWindow(QMainWindow):
         if getattr(self,"workbench",None) is not None:
             try: self.topbar.refresh_platforms(self.workbench.get_platform_states())
             except Exception: pass  # 顶栏降级不阻塞主界面；平台页内仍如实展示状态与错误
+        self._refresh_license_badges()
+
+    def _refresh_license_badges(self):
+        """TP-LIC-001：侧栏授权卡/顶栏授权芯片显示真实校验状态（只读，不伪造）。"""
+        if getattr(self,"license_service",None) is None: return
+        try: st=self.license_service.status(persist=False)
+        except Exception: return
+        # TP-NOTIFY-001：授权状态迁移→发布 license.state_changed（仅变化时发一次，
+        # 高频刷新不刷屏）；同日到期预警由 check_license_reminder 按日去重。
+        new_state=st.get("reason") or ("ok" if st.get("licensed") else "")
+        if getattr(self,"_license_state",None) is not None and new_state and new_state!=self._license_state:
+            try: publish_license_state_change(self.events,self._license_state,new_state)
+            except Exception: pass  # 通知旁路失败不影响授权徽章展示
+        if new_state: self._license_state=new_state
+        try: self.notify.check_license_reminder(st)
+        except Exception: pass
+        if st.get("mode")=="placeholder":
+            title,date_text,days_text=("开发测试版","授权状态：占位模式","未配置校验密钥，本版本不校验授权")
+        elif st.get("licensed"):
+            exp=st.get("expires_at")
+            if st.get("offline_grace"):
+                title,date_text,days_text=("已授权（模拟）","授权状态：离线宽限中","复验期限已过，7 天宽限内有效，需尽快重新激活")
+            else:
+                left=None
+                if exp:
+                    try:
+                        from datetime import datetime
+                        from ..time_utils import business_now, STORAGE_FORMAT
+                        d=datetime.strptime(exp,STORAGE_FORMAT)-business_now().replace(tzinfo=None)
+                        left=max(d.days,0)
+                    except ValueError: pass
+                title="已授权（模拟）"
+                date_text=("授权状态：有效 · 至 %s"%exp[:10]) if exp else "授权状态：有效（长期）"
+                days_text=("剩余约 %d 天 · 签发为模拟，服务器未部署"%left) if left is not None else "签发为模拟，服务器未部署"
+        else:
+            title,date_text,days_text=("未激活","授权状态：未激活","请在「软件授权」页激活（模拟签发）")
+        try:
+            self.sidebar.set_license_info(title=title,date_text=date_text,days_text=days_text)
+        except Exception: pass
+        try:
+            self.topbar.license_chip.setToolTip(st.get("message") or st.get("reason") or "")
+        except Exception: pass
+    # ---- TP-NOTIFY-001：通知展示（UI 主线程轮询，不跨线程触碰 Qt） ----
+    def _poll_notifications(self):
+        """取 pending 通知按渠道弹出托盘气泡，并刷新铃铛未读徽标。"""
+        if getattr(self,"notify",None) is None: return
+        try: rows=self.notify.poll_pending()
+        except Exception: rows=[]
+        for r in rows:
+            if "system_tray" not in (r.get("channels") or []): continue
+            if not (self.tray is not None and self.tray.isVisible()): continue
+            level=r.get("event_level")
+            icon=(QSystemTrayIcon.Critical if level=="error"
+                  else QSystemTrayIcon.Warning if level=="warn"
+                  else QSystemTrayIcon.Information)
+            try: self.tray.showMessage(r.get("title") or "TaskPilot 通知",
+                                       r.get("body") or "",icon,5000)
+            except Exception: pass  # 气泡失败不影响徽标与后续通知
+        try: self.topbar.set_unread(self.notify.unread_count())
+        except Exception: pass
+    def _open_notification_center(self):
+        """铃铛点击→通知中心（查看即全部标记已读）。"""
+        if getattr(self,"notify",None) is None: return
+        try: NotificationDialog(self,self.notify).exec()
+        except Exception as e: report_error(self,"通知中心打开失败",e)
+        try: self.topbar.set_unread(self.notify.unread_count())
+        except Exception: pass
     def _update_node_status(self):
         node=self.node_service.get_node()
         if node["state"]=="configured" and node["wxid"]:

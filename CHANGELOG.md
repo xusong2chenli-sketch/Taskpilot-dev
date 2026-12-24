@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## 0.2.1 候选版（2026-12-24）——TP-ROADMAP-001 阶段 4~11 连续开发（GROUP/LIC/SEC/SET/API-002/CALLBACK/NOTIFY/OPS/REL）
+
+开发分支 `feature/TP-UI-STD-002-ui004-redesign`（基线 HEAD `6f7f8becbb6d67ba786c23e90b7253093e31b6e8`）。按用户指令本批改动**未提交 Git、未推送**，全部阶段本地开发完成后等待用户确认统一提交。**0.2.1 为候选版本，未经 ChatGPT 独立总验收，不构成正式发布。** 数据库 SCHEMA_VERSION 9（迁移链见 `taskpilot/migrations.py`）。
+
+### 各阶段摘要（均已本地开发+功能测试，详见对应 `docs/development_tasks/TP-*_实现说明.md` 与 `docs/test_logs/`）
+- **TP-GROUP-001**：群配置管理增强（群列表/映射/规则）。
+- **TP-LIC-001**：授权与激活码本地校验链路（离线口径，授权服务器未上线如实标注）。
+- **TP-SEC-001**：安全加固（凭据存储、脱敏、fail-closed 守卫）。
+- **TP-SET-001**：设置页整合与配置持久化。
+- **TP-API-002**：外部平台增量同步与状态隔离（**真实带 Key 联调挂阻塞**：hnwb 旧 Key 已暴露禁用、轮换 Key 待安全渠道；sxjob 无真实请求）。
+- **TP-CALLBACK-001**：内部事件总线与回调契约（**外部真实 Webhook 挂阻塞**，对端契约缺失，仅内部总线+模拟转发层）。
+- **TP-NOTIFY-001**：应用内通知中心+系统托盘（notifications 表、事件订阅 5 路、抑制合并；**外部企微/飞书渠道挂阻塞**）。专项 30 项通过。
+- **TP-OPS-001**：运维加固——备份服务（SQLite backup API 一致性快照+SHA-256 清单+保留 10 份+磁盘不足 fail closed）、启动自检、诊断面板（六节，update 如实 `not_configured`）、日志尾部查看、全局异常兜底。专项 32/32、回归 77/77、全量 1005 项仅 4 项既有 UI 基线失败。
+- **TP-REL-001**：Windows 打包发布——APP_VERSION 升 0.2.1；PyInstaller 6.22.3 onedir 绿色版构建成功（exit 0）；EXE 冒烟通过（临时数据目录，schema v9 建库、调度门控、通知抑制，无异常）；EXE SHA-256 `ef61ce62…014e1f`、便携 zip（42,141,479 B）SHA-256 `51e99974…af9422`。**安装包（Setup/MSI）未实现；干净环境/非管理员/空格路径/杀软/断网/升级回滚兼容性矩阵未验证**，详见实现说明。
+
+### 如实限制
+- 真实企业微信发送**未实现**（Mock Sender，SIMULATED 强标注）；模拟功能与真实功能全程严格区分。
+- 自动更新**未实现**（更新服务器未上线）。
+- 全量回归存在 4 项既有 UI 基线失败（test_tp_int001.test_system_states_truthful + test_ui_std002_redesign×3），未用删测试/放宽断言掩盖。
+
 ## 0.1.9-INT1 集成候选版（2026-12-23）——TP-INT-001：R3 API 与 0.1.9 工作台集成修正
 
 集成分支 `feature/TP-INT-001-r3-ui003-integration`；将 `feature/TP-API-001-R3-hardening`（`e55b7934c3299045e48f7111e723c0e420381e63`）merge（`--no-ff`）入 UI-003 基线（`cb04d97405c4f03c92734bda9a1f9ea79e0b7d73`，起点 `06c8801b7fead45be4b4a06019e023fc14735dc7`），merge commit `796e21f468f1504a6b9d65575cee1e073e91a50b`（双父保留两条历史）。版本 `0.1.9-INT1`；**数据库 v6 零迁移**；未合并 main/develop，未改源分支，未 force push，未打 Tag；**待 ChatGPT 独立审核**。

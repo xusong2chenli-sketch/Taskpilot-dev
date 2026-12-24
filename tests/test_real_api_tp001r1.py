@@ -221,7 +221,11 @@ class RealApiStubBase(unittest.TestCase):
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.client = HnwbReadonlyClient(self.base, TEST_KEY, timeout=5)
+        # TP-API-002 豁免调整（对齐 R3 sxjob 模式，见 docs/测试豁免记录_TP-API-002.md）：
+        # hnwb 客户端新增 429/5xx/超时退避重试（生产默认 max_retries=3）；本基类
+        # 客户端显式 max_retries=0，保留既有"单次故障→错误分类"断言语义。
+        # 重试/退避与分页保护专项测试见 tests/test_tp_api_002.py。
+        self.client = HnwbReadonlyClient(self.base, TEST_KEY, timeout=5, max_retries=0)
         self.tmp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.tmp.name) / "tp.db")
         self.repo = TaskRepository(self.db)
@@ -354,7 +358,9 @@ class ErrorMatrixTests(RealApiStubBase):
 
     def test_timeout_network(self):
         self.state.arm("500", times=1, hang=1.5)
-        client = HnwbReadonlyClient(self.base, TEST_KEY, timeout=0.3)
+        # TP-API-002 豁免：显式 max_retries=0 保留单次超时→NETWORK 分类断言
+        # （默认重试下首次超时会被重试恢复；重试后成功专项见 test_tp_api_002.py）
+        client = HnwbReadonlyClient(self.base, TEST_KEY, timeout=0.3, max_retries=0)
         with self.assertRaises(SyncError) as ctx:
             client.task_list()
         self.assertEqual(ctx.exception.kind, SyncErrorKind.NETWORK)
