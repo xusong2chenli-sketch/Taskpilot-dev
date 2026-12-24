@@ -148,3 +148,13 @@
 - **交付物**：`docs/development_tasks/TP-REL-001_实现说明.md`、`docs/test_logs/test_TP-REL-001_20261224.log`、`docs/ai_handoff/qwen_to_chatgpt/H-013-TP-REL-001-实现交接.md`、CHANGELOG 0.2.1 候选版条目。
 - **遗留问题**：①安装包（Setup/MSI）未实现，仅 onedir 绿色版+zip；②兼容性矩阵未验证项：干净环境/非管理员/空格路径/杀软误报/断网/升级回滚/DPI 打包态（中文路径为部分验证——本机构建与冒烟路径含中文，正常）；③真实企微发送未实现（Mock，SIMULATED 强标注）；④真实平台带 Key 联调挂阻塞（密钥待安全渠道）；⑤外部 IM 渠道挂阻塞；⑥自动更新未实现（服务器未上线，诊断 `not_configured`）；⑦既有 4 项 UI 基线失败。
 - **验收口径**：本阶段为**本地开发完成**，0.2.1 为**候选版本**，**未宣称正式发布或验收通过**。总路线 11 阶段本地开发全部完成，等待用户确认后统一提交 Git，再由 ChatGPT 独立总验收。
+
+## 2026-12-24 ｜ sxjob 专项 —— 真实接口调用失败排查（HTTP 422 / code=90006，只读轮）
+
+- **任务**：以成功客户端（GET /openapi/job/list + x-api-key，返回 total=1155）为基准，十项对照排查 TaskPilot 测试连接/手动同步失败根因；约束：只读分析、不改代码、不输出 Key 明文、仅真实只读 GET。
+- **根因（已真实复现证实）**：本机库 api_config_sxjob.base_url 被存为完整业务接口地址 `https://www.sxjob.net/openapi/job/list`，`SxjobReadonlyClient._get`（sxjob_api_adapter.py L139+L246）再拼 `/job/list` → 实际请求 `.../job/list/job/list` → 平台回 HTTP 422＋code=90006"该密钥无权访问此接口"；`BUSINESS_AUTH_CODES` 归类逻辑（L160-165）把该场景误报为"API Key 无权限"。**Key 本身有效**（A/B 取证：同一 Key 请求正确 URL → code=200、total=1155 与成功客户端一致），非平台未开权限、非鉴权代码错误。
+- **取证**：真实只读 GET 两次（tmp/sxjob_ab_repro.py，Key 仅 DPAPI 内存解密使用、未打印未落盘）。A=正确 URL→200/200/total=1155；B=当前拼接→422/90006。逐字输出见 `docs/test_logs/sxjob_AB复现_20261224.log`。
+- **十项对照结论**：GET 方法/x-api-key 头/limit-offset 分页/首次 20-0/code-data-list 解析/未混淆 openapi.json/测试连接与同步共用 `_get` 共 7 项合规；命中 3 项——URL 重复拼接（根因）、422/90006 误归类 AUTH、validate_base_url 无路径防呆（把完整业务 URL 当根地址保存无校验）。
+- **修复方案（仅建议，待 ChatGPT 审核，本轮零代码改动）**：适配层 `__init__` base_url 防呆剥回根地址（约 6 行）＋服务层保存提示＋sync_page 占位文案补充；不改鉴权逻辑。用户侧零代码规避已验证可行（界面地址改回 `https://www.sxjob.net/openapi` 重新保存即连通）。
+- **交付物**：`docs/排查报告_sxjob专项_422-90006.md`、`docs/test_logs/sxjob_AB复现_20261224.log`、`docs/ai_handoff/qwen_to_chatgpt/H-014-sxjob专项-422-90006-排查交接.md`。
+- **遗留**：修复实施与单测待 H-014 审核通过后进行；本条目与上述文档随 H-014 单独提交，工作区其余未提交改动（UI 布局/logo）仍按用户指令待确认后统一入库。

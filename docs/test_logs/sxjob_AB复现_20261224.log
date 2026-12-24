@@ -1,0 +1,20 @@
+# sxjob A/B 复现取证日志（脱敏版）｜ 2026-12-24
+
+- 环境：Windows 10 Home 19045 ｜ Python 3.14.6 ｜ 工作目录 D:\TaskPilot\TaskPilot_开发测试版_0.1.4
+- 脚本：tmp/sxjob_ab_repro.py（Key 经 ApiConfigService.get_config → DPAPI 内存解密，全程未打印明文）
+- 请求方式：真实只读 GET（各 1 次），无任何写操作
+
+## 输入摘要（脱敏）
+- 密文长度：392（前缀 AQAA，DPAPI 特征）；解密后明文长度：64（不记录内容）
+- 库中存储 base_url：https://www.sxjob.net/openapi/job/list  ← 含业务路径后缀（异常点）
+
+## 原始输出（逐字）
+key_loaded_len=64 (明文长度，不打印内容)
+stored_base=https://www.sxjob.net/openapi/job/list
+{"case": "A_correct", "url": "https://www.sxjob.net/openapi/job/list?limit=20&offset=0", "http_status": 200, "biz_code": 200, "biz_msg": "", "data.total": 1155, "data.limit": 20, "data.offset": 0, "data.list_len": 20}
+{"case": "B_taskpilot_actual", "url": "https://www.sxjob.net/openapi/job/list/job/list?limit=20&offset=0", "http_status": 422, "biz_code": 90006, "biz_msg": "该密钥无权访问此接口", "data_type": "NoneType"}
+
+## 结论
+- A（正确 URL + TaskPilot 已存 Key）= 成功客户端结果完全一致（code=200、total=1155、limit=20、offset=0）→ Key 有效、鉴权头正确、GET 方法与分页参数正确。
+- B（TaskPilot 当前实际拼接 URL）= HTTP 422 + code=90006"该密钥无权访问此接口" → 复现失败现象，根因为 base_url 配置含业务路径后再重复拼接 /job/list。
+- 失败与 API Key 权限无关，与 openapi.json 无关，与 Header 大小写无关。
