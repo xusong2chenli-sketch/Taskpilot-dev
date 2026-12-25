@@ -298,7 +298,9 @@ class WorkbenchDataTests(IntBase):
         states = self.svc.get_system_states()
         self.assertFalse(states["sender"]["ok"])
         self.assertIn("模拟", states["sender"]["note"])
-        self.assertIn("未接入", states["sender"]["note"])
+        # TP-SXJOB-REALSEND：真实发送功能上线（默认关闭），发送引擎已由
+        # "未接入"变为"未开启"——断言随经批准的功能口径最小更新，非放宽。
+        self.assertIn("未开启", states["sender"]["note"])
         self.assertFalse(states["license"]["ok"])
         self.assertIn("未接入", states["license"]["note"])
         self.assertFalse(states["node"]["ok"])  # 未配置节点如实展示

@@ -277,6 +277,19 @@ def _seed_setting_raw_if_absent(conn: sqlite3.Connection, key: str, value: str) 
         return
     conn.execute("INSERT INTO app_settings(key,value) VALUES(?,?)", (key, value))
 
+
+# TP-SXJOB-FILTER-001（0.2.1）：sxjob 筛选条件持久化键（app_settings 单键
+# JSON，notify_config 同惯例）。不升 SCHEMA_VERSION、零 DDL：仅幂等补播默认键。
+SXJOB_FILTER_CONFIG_KEY = "sxjob_filter_config"
+
+
+def _seed_sxjob_filter_config(conn: sqlite3.Connection) -> None:
+    """幂等补播 sxjob 筛选配置默认键。默认值单一来源=服务层
+    default_filter_config()（惰性 import 避免迁移→服务→适配器→仓储→数据库
+    的模块环）；已存在一律不覆盖（保护用户已保存的条件）。"""
+    from .services.job_filter_service import default_filter_config
+    _seed_setting_if_absent(conn, SXJOB_FILTER_CONFIG_KEY, default_filter_config())
+
 def _migrate_5_to_6(conn: sqlite3.Connection) -> None:
     """v5→v6（TP-016）：外部平台任务同步基础。只增不改不删。
 
@@ -442,6 +455,8 @@ def apply_migrations(conn: sqlite3.Connection, schema_sql: str) -> int:
             _seed_setting_raw_if_absent(conn, "log_level", "INFO")
             # TP-NOTIFY-001：新库补播通知配置默认键
             _seed_setting_if_absent(conn, NOTIFY_CONFIG_KEY, NOTIFY_CONFIG_DEFAULT)
+            # TP-SXJOB-FILTER-001：新库补播 sxjob 筛选配置默认键
+            _seed_sxjob_filter_config(conn)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             logger.info("新建数据库，schema 版本 %s（节点未配置）", SCHEMA_VERSION)
             return SCHEMA_VERSION
@@ -454,4 +469,7 @@ def apply_migrations(conn: sqlite3.Connection, schema_sql: str) -> int:
         migrate(conn)
         conn.execute(f"PRAGMA user_version = {target}")
         version = target
+    # TP-SXJOB-FILTER-001：零 schema 迁移，仅对已到当前版本的既有库幂等补播
+    # sxjob 筛选配置默认键（幂等：已存在不覆盖，重复打开无副作用）
+    _seed_sxjob_filter_config(conn)
     return version

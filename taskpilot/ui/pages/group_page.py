@@ -12,7 +12,8 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QLineEdit, QCheckBox, QFormLayout, QTableWidget, QHeaderView,
                                QTableWidgetItem, QMessageBox, QAbstractItemView, QComboBox, QFrame,
-                               QScrollArea)
+                               QScrollArea, QGridLayout)
+from PySide6.QtCore import Qt
 
 from ...services.api_config_service import PLATFORM_HNWB, PLATFORM_SXJOB, PLATFORM_LABELS
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
@@ -20,7 +21,7 @@ from ..components.page_header import PageHeader
 from ..styles import theme
 
 
-def _card_frame(title_text):
+def _card_frame(title_text, body_spacing=10, body_margins=(16, 12, 16, 14)):
     frame = QFrame()
     frame.setObjectName("Card")
     outer = QVBoxLayout(frame)
@@ -28,7 +29,7 @@ def _card_frame(title_text):
     outer.setSpacing(0)
     header = QFrame()
     header.setObjectName("CardBlueHeader")
-    header.setFixedHeight(36)
+    header.setFixedHeight(38)
     hl = QHBoxLayout(header)
     hl.setContentsMargins(14, 0, 14, 0)
     title = QLabel(title_text)
@@ -38,8 +39,8 @@ def _card_frame(title_text):
     body = QWidget()
     body.setObjectName("CardBody")
     lay = QVBoxLayout(body)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(6)
+    lay.setContentsMargins(*body_margins)
+    lay.setSpacing(body_spacing)
     outer.addWidget(body, 1)
     return frame, lay
 
@@ -62,30 +63,37 @@ class GroupPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll_w = QWidget()
-        cl = QVBoxLayout(scroll_w)
-        cl.setContentsMargins(16, 12, 16, 8)
-        cl.setSpacing(theme.SPACING)
+        grid = QGridLayout(scroll_w)
+        grid.setContentsMargins(16, 12, 16, 8)
+        grid.setHorizontalSpacing(theme.SPACING)
+        grid.setVerticalSpacing(theme.SPACING)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
         scroll.setWidget(scroll_w)
         layout.addWidget(scroll, 1)
 
-        cl.addWidget(hint("外部平台原始群名称 ≠ TaskPilot 的 API 任务群配置 ≠ 实际企业微信群名称："
+        # 顶部提示（跨两列）
+        grid.addWidget(hint("外部平台原始群名称 ≠ TaskPilot 的 API 任务群配置 ≠ 实际企业微信群名称："
                           "导入时原始群名原样保留；只有本页明确维护的映射规则才会把外部群名"
                           "对应到实际企微群名，没有规则时程序不会自动把三者当作同一个群。"
-                          "任务执行前仍必须通过本机节点 wxid 精确匹配。", "warn"))
+                          "任务执行前仍必须通过本机节点 wxid 精确匹配。", "warn"), 0, 0, 1, 2)
+
+        # 左列：基础配置
+        cfg_card, cfg_lay = _card_frame("基础配置")
         form = QFormLayout()
         self.group_name = QLineEdit()
         self.group_name.setPlaceholderText("默认 API 任务群名称（外部平台原始群名）")
         self.enabled = QCheckBox("启用任务群配置")
         form.addRow("外部平台任务群名称", self.group_name)
         form.addRow("启用状态", self.enabled)
-        cl.addLayout(form)
+        cfg_lay.addLayout(form)
         self.resolve_label = QLabel()
         self.resolve_label.setObjectName("HintInfo")
         self.resolve_label.setWordWrap(True)
-        cl.addWidget(self.resolve_label)
+        cfg_lay.addWidget(self.resolve_label)
         self.meta_label = QLabel()
         self.meta_label.setObjectName("PageSubtitle")
-        cl.addWidget(self.meta_label)
+        cfg_lay.addWidget(self.meta_label)
         bar = QHBoxLayout()
         self.save_btn = QPushButton("保存配置")
         self.save_btn.clicked.connect(self.save)
@@ -95,8 +103,10 @@ class GroupPage(QWidget):
         bar.addWidget(self.save_btn)
         bar.addWidget(self.refresh_btn)
         bar.addStretch(1)
-        cl.addLayout(bar)
+        cfg_lay.addLayout(bar)
+        grid.addWidget(cfg_card, 1, 0, Qt.AlignTop)
 
+        # 右列：群映射关系
         mt_card, mt_lay = _card_frame("群映射关系（外部平台群名称 → 本机企微实际群名称）")
         # 输入行：两个输入框 + 新增按钮
         edit_row1 = QHBoxLayout()
@@ -133,19 +143,19 @@ class GroupPage(QWidget):
         mt_lay.addWidget(self.table, 1)
         self.empty = empty_label("暂无映射规则：未确认映射前，外部群名不会被当作实际企微群名使用")
         mt_lay.addWidget(self.empty)
-        cl.addWidget(mt_card, 1)
+        grid.addWidget(mt_card, 1, 1, Qt.AlignTop)
 
         # ---- TP-API-001-R1：外部群标识映射（chat_id → 实际企微群名） ----
         ext_title = QLabel("外部群标识映射（chat_id / to_wxids → 本机企微实际群名称，TP-API-001-R1）")
         ext_title.setObjectName("PageSubtitle")
-        cl.addWidget(ext_title)
-        cl.addWidget(hint("真实平台任务的目标群标识（to_wxids 中的 chat_id）与本机企微群标识"
+        grid.addWidget(ext_title, 2, 0, 1, 2)
+        grid.addWidget(hint("真实平台任务的目标群标识（to_wxids 中的 chat_id）与本机企微群标识"
                               "不是同一体系，不能直接认定相同：只有在本区人工确认的映射才会生效，"
                               "没有映射时一律按未映射处理，绝不自动关联。外部群列表仅真实平台提供"
                               "（只读拉取），模拟平台无此接口、不伪造数据。"
                               "TP-API-001-R2：hnwb 与 sxjob 两平台的映射分别保存、不能混用；"
                               "sxjob 当前仅开放职位列表接口，无外部群列表/标签接口（不伪造数据），"
-                              "可先按任务中记录的 chat_id 人工建立映射备用。", "info"))
+                              "可先按任务中记录的 chat_id 人工建立映射备用。", "info"), 3, 0, 1, 2)
         # R2 用户要求7：两平台外部群标识映射分别建立（独立存储键）
         ext_platform_row = QHBoxLayout()
         ext_platform_row.addWidget(QLabel("映射所属平台"))
@@ -156,7 +166,7 @@ class GroupPage(QWidget):
         self.ext_platform_combo.currentIndexChanged.connect(self._on_ext_platform_changed)
         ext_platform_row.addWidget(self.ext_platform_combo)
         ext_platform_row.addStretch(1)
-        cl.addLayout(ext_platform_row)
+        grid.addLayout(ext_platform_row, 4, 0, 1, 2)
         ext_bar = QHBoxLayout()
         self.ext_fetch_btn = QPushButton("刷新外部群列表（只读）")
         self.ext_fetch_btn.clicked.connect(self.fetch_external_groups)
@@ -168,11 +178,11 @@ class GroupPage(QWidget):
         ext_bar.addWidget(self.ext_fetch_btn)
         ext_bar.addWidget(self.ext_label_btn)
         ext_bar.addWidget(self.ext_cached_label, 1)
-        cl.addLayout(ext_bar)
+        grid.addLayout(ext_bar, 5, 0, 1, 2)
         self.ext_labels_label = QLabel()
         self.ext_labels_label.setObjectName("HintInfo")
         self.ext_labels_label.setWordWrap(True)
-        cl.addWidget(self.ext_labels_label)
+        grid.addWidget(self.ext_labels_label, 6, 0, 1, 2)
         ext_edit_bar = QHBoxLayout()
         self.ext_mapping_chat = QLineEdit()
         self.ext_mapping_chat.setPlaceholderText("外部群标识 chat_id（映射键，可从下表选中回填）")
@@ -187,7 +197,7 @@ class GroupPage(QWidget):
         ext_edit_bar.addWidget(self.ext_mapping_actual, 2)
         ext_edit_bar.addWidget(self.ext_add_btn)
         ext_edit_bar.addWidget(self.ext_del_btn)
-        cl.addLayout(ext_edit_bar)
+        grid.addLayout(ext_edit_bar, 7, 0, 1, 2)
         self.ext_table = QTableWidget(0, 7)
         self.ext_table.setHorizontalHeaderLabels(
             ["chat_id", "外部群名称", "群主", "人数", "标签", "映射状态", "映射结果（实际企微群名）"])
@@ -197,21 +207,22 @@ class GroupPage(QWidget):
         self.ext_table.itemSelectionChanged.connect(self._on_ext_selected)
         self.ext_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
         self.ext_table.setMinimumHeight(150)
-        cl.addWidget(self.ext_table, 1)
+        grid.addWidget(self.ext_table, 8, 0, 1, 2)
         self.ext_empty = empty_label("尚未拉取外部群列表：切换到真实平台并保存配置后，点击「刷新外部群列表（只读）」")
-        cl.addWidget(self.ext_empty)
+        grid.addWidget(self.ext_empty, 9, 0, 1, 2)
 
         lt = QLabel("配置变更操作记录（最近 50 条，新→旧；默认群名/启停/映射增删改均记录）")
         lt.setObjectName("PageSubtitle")
-        cl.addWidget(lt)
+        grid.addWidget(lt, 10, 0, 1, 2)
         self.log_table = QTableWidget(0, 5)
         self.log_table.setHorizontalHeaderLabels(["时间", "操作", "对象", "变更前", "变更后"])
         self.log_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.log_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
         self.log_table.setMinimumHeight(120)
-        cl.addWidget(self.log_table, 1)
+        grid.addWidget(self.log_table, 11, 0, 1, 2)
         self.log_empty = empty_label("暂无配置变更记录")
-        cl.addWidget(self.log_empty)
+        grid.addWidget(self.log_empty, 12, 0, 1, 2)
+        grid.setRowStretch(13, 1)
 
     # ---- 防重复点击：操作期间禁用全部动作按钮 ----
     def _action_buttons(self):

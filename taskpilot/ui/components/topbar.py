@@ -52,7 +52,8 @@ class TopBar(QWidget):
         # 运行模式胶囊（醒目青绿色）
         self.mode_chip = QLabel("模拟运行 ▾")
         self.mode_chip.setObjectName("TopBarChipMode")
-        self.mode_chip.setToolTip("真实企业微信发送尚未接入：当前所有发送均为模拟结果，不代表真实发送成功。")
+        self.mode_chip.setToolTip("当前为模拟发送：所有发送结果均为模拟，不会真实发送企业微信消息。"
+                                  "可在「系统设置 → 统一配置」开启真实发送。")
         layout.addWidget(self.mode_chip)
         # 以下芯片保留属性名（兼容测试），视觉上隐藏不占位
         self.wecom_chip = QLabel("企微：未接入")
@@ -159,6 +160,24 @@ class TopBar(QWidget):
                             f"最近错误：{st.get('last_sync_error') or '无'}")
             chip.style().unpolish(chip)
             chip.style().polish(chip)
+
+    def set_send_mode(self, real: bool) -> None:
+        """按真实发送开关刷新模式胶囊（如实反映当前发送模式）。"""
+        if real:
+            self.mode_chip.setText("真实发送 ▾")
+            self.mode_chip.setObjectName("TopBarChipErr")
+            self.mode_chip.setToolTip(
+                "真实发送已开启：任务执行将通过模拟人工键鼠把消息真实发送到企业微信群"
+                "（按群映射后的实际群名）。发送瞬间请勿操作鼠标键盘。"
+                "可在「系统设置 → 统一配置」关闭。")
+        else:
+            self.mode_chip.setText("模拟运行 ▾")
+            self.mode_chip.setObjectName("TopBarChipMode")
+            self.mode_chip.setToolTip(
+                "当前为模拟发送：所有发送结果均为模拟，不会真实发送企业微信消息。"
+                "可在「系统设置 → 统一配置」开启真实发送。")
+        self.mode_chip.style().unpolish(self.mode_chip)
+        self.mode_chip.style().polish(self.mode_chip)
 
     def refresh(self, node_state: str, node_wxid: str, sync_enabled: bool,
                 last_sync_at: str, interval: int) -> None:

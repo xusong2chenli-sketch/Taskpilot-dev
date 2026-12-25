@@ -64,14 +64,73 @@ def _to_local_naive(value) -> str:
     return to_business_naive(value)
 
 
+def _normalize_base_url(base_url: str) -> str:
+    """sxjob 专项修复（H-015 取证根因）：base_url 防呆规范化。
+
+    适配器内部按"根地址 + /job/list"拼 URL；用户把完整业务接口地址
+    （如 https://www.sxjob.net/openapi/job/list）填进配置时，拼接会产生
+    /job/list/job/list 重复路径 → 平台 422＋code=90006"该密钥无权访问
+    此接口"（实测复现，docs/test_logs/sxjob_AB复现_20261224.log），并被
+    误归类为 Key 无权限。
+
+    对齐成功客户端语义（用户提供的 C# 参考逻辑：直接 GET src.url、Key 放
+    x-api-key 头）：若配置的 URL 路径已含 /job/list，剥回其所在 OpenAPI
+    根，后续拼接后请求的实际接口与用户所填 URL 完全一致，行为等价于
+    "直接请求完整地址"。未含业务路径时行为零变化。仅影响 sxjob 适配器，
+    hnwb 平台不经过本函数。
+    """
+    text = str(base_url or "").rstrip("/")
+    if not text:
+        return text
+    try:
+        parsed = urllib.parse.urlsplit(text)
+    except ValueError:
+        return text
+    path = parsed.path.rstrip("/")
+    if path.endswith("/job/list"):
+        stripped = path[: -len("/job/list")].rstrip("/")
+        text = urllib.parse.urlunsplit(
+            (parsed.scheme, parsed.netloc, stripped, "", "")).rstrip("/")
+        logger.warning("sxjob API 服务地址包含接口路径 /job/list，已自动剥回根地址"
+                       "（避免重复拼接导致 422/90006）；建议配置填写 OpenAPI 根地址")
+    return text
+
+
 # sxjob 职位业务白名单（R3 §2：未知嵌套结构最小化保存——白名单外的键
 # 任何深度一律丢弃；address=工作地点、title=职位名是业务必需字段，
 # 白名单显式保留，优先于个人类启发式；凭据类绝对剔除）。
+#
+# TP-SXJOB-FILTER-001 增补：以下新增键全部来自已归档真实响应样本
+# （docs/evidence_TP-API-001-R2/sxjob_02_job_list_min.json，递归脱敏版），
+# 均属招聘公开发布信息（企业 ID/职位属性字典值/统计计数），**不含任何
+# 个人标识**（联系人/手机/IP 仍在 PERSONAL_SENSITIVE_KEYS 中绝对剔除）。
+# 增补目的：筛选弹窗的企业去重、本地二次过滤与结果展示需要这些字段。
 SXJOB_JOB_KEEP_KEYS = frozenset({
     "id", "title", "name", "company_name", "salary_display",
     "salary_low", "salary_high", "address", "content",
     "job_detail_url", "is_validated", "expired_status_code",
     "created_at", "updated_at",
+    # ---- TP-SXJOB-FILTER-001：真实样本已证实的公开字段 ----
+    "company_id",           # 企业去重主键
+    "subarea_id", "category_id", "region",   # 服务端筛选参数对应字段
+    "work_type", "work_type_value",          # 全职/兼职（本地过滤）
+    "edu", "edu_value", "work_years", "work_years_value",
+    "welfare", "labels", "peoples",          # 福利/标签/招聘人数（本地过滤与展示）
+    "views", "applies",                      # 浏览/投递数（只读展示）
+    "expired_status", "salary_model", "salaryModel",
+    "republish_at", "is_recommend", "newly",
+})
+
+# sxjob /job/list 查询参数白名单（TP-SXJOB-FILTER-001）。
+# 依据：OpenAPI 声明（docs/evidence_TP-API-001-R2/sxjob_01_openapi_doc.json
+# 参数段）＋已实测生效的 limit/offset/order。**白名单外的键绝不进入请求
+# query**（防未证实参数污染请求、防被平台判为非法参数）。
+# 除 limit/offset/order 外的参数尚未逐个实测：由 JobFilterService 首用
+# 真实取证，若平台因此报错则回落为纯本地筛选（不谎报服务端生效）。
+SXJOB_QUERY_WHITELIST = frozenset({
+    "company_id", "subarea_id", "category_id", "is_validated", "keyword",
+    "salary_low", "salary_high", "edu", "region", "work_years",
+    "created_start", "created_end",
 })
 
 
@@ -122,9 +181,11 @@ class SxjobReadonlyClient:
     """
 
     def __init__(self, base_url: str = DEFAULT_BASE_URL, api_key: str = "",
-                 timeout: float = 10.0, max_retries: int = 3,
+                 timeout: float = 15.0, max_retries: int = 3,
                  backoff_base: float = 0.5, backoff_cap: float = 8.0):
-        self.base_url = str(base_url or DEFAULT_BASE_URL).rstrip("/")
+        # H-015：base_url 防呆规范化（用户误填完整接口地址时剥回根地址）；
+        # 超时默认 15 秒对齐成功客户端参考逻辑（req.Timeout = 15000）。
+        self.base_url = _normalize_base_url(str(base_url or DEFAULT_BASE_URL))
         self._api_key = str(api_key or "")
         self.timeout = float(timeout)
         self.max_retries = max(0, int(max_retries))
@@ -236,13 +297,28 @@ class SxjobReadonlyClient:
         return payload
 
     def job_list(self, limit: int = DEFAULT_PAGE_LIMIT, offset: int = 0,
-                 order: Optional[str] = None) -> dict:
+                 order: Optional[str] = None,
+                 filters: Optional[dict] = None) -> dict:
         """GET /job/list（唯一有证据接口）。分页 limit/offset 已真实验证；
-        order=-id 已真实验证生效。其余筛选参数（company_id/keyword 等）
-        文档存在但本阶段不使用（执行范围最小化）。"""
+        order=-id 已真实验证生效。
+
+        TP-SXJOB-FILTER-001 扩展：可选 filters 字典，仅
+        SXJOB_QUERY_WHITELIST 内的键会拼进 query（OpenAPI 已声明参数）；
+        白名单外的键忽略并告警，**绝不进入请求**。filters=None/空 →
+        与旧行为逐字节一致（同步链路 fetch_tasks 调用不受影响）。
+        注意：白名单内参数除 limit/offset/order 外未逐个实测，调用方
+        （JobFilterService）负责首用取证与失败回落。"""
         params = {"limit": int(limit), "offset": int(offset)}
         if order:
             params["order"] = str(order)
+        if filters:
+            for key, value in filters.items():
+                if key not in SXJOB_QUERY_WHITELIST:
+                    logger.warning("sxjob job_list 忽略非白名单查询参数：%s", key)
+                    continue
+                if value is None or value == "":
+                    continue
+                params[key] = value
         return self._get("/job/list", params)
 
     def health_check(self) -> dict:
@@ -277,13 +353,14 @@ class SxjobApiAdapter(TaskSourceAdapter):
     supports_incremental = False
 
     def __init__(self, base_url: str = DEFAULT_BASE_URL, api_key: str = "",
-                 timeout: float = 10.0, page_limit: int = DEFAULT_PAGE_LIMIT,
+                 timeout: float = 15.0, page_limit: int = DEFAULT_PAGE_LIMIT,
                  client: Optional[SxjobReadonlyClient] = None,
                  repo=None, node_service=None,
                  request_interval: float = 0.2, max_records: int = 20000,
                  max_retries: int = 3, backoff_base: float = 0.5,
                  backoff_cap: float = 8.0):
-        self.base_url = str(base_url or DEFAULT_BASE_URL).rstrip("/")
+        # H-015：base_url 防呆规范化＋超时对齐成功客户端参考（15 秒）
+        self.base_url = _normalize_base_url(str(base_url or DEFAULT_BASE_URL))
         self._api_key = str(api_key or "")
         self.page_limit = max(1, min(100, int(page_limit)))
         # R3 §5：页间请求间隔（可配置，安全默认 0.2 秒；测试可置 0）

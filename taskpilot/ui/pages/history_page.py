@@ -42,10 +42,10 @@ class HistoryPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 8)
         layout.setSpacing(theme.SPACING)
-        header = PageHeader("发送记录", "发送日志查询 · 当前全部为模拟发送记录（未真实发送企业微信消息）")
+        header = PageHeader("发送记录", "发送日志查询 · 模拟/真实发送记录如实标注（未开启真实发送时全部为模拟）")
         layout.addWidget(header)
-        layout.addWidget(hint("所有记录均为模拟发送结果；「执行记录编号」关联唯一执行记录（幂等防重）。"
-                              "真实发送功能尚未实现。", "warn"))
+        layout.addWidget(hint("每条记录按实际发送方式如实标注「模拟」或真实结果；「执行记录编号」关联唯一"
+                              "执行记录（幂等防重）。真实发送需在系统设置开启，开启后新记录不再标注模拟。", "warn"))
         card, cl = _card_frame("发送记录列表")
         bar = QHBoxLayout()
         bar.addWidget(QLabel("关键词"))

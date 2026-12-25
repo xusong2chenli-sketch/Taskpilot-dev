@@ -94,6 +94,22 @@ class SettingsService:
                     "开启" if value else "关闭", "即将" if value else "已取消")
         return value
 
+    # ---- 真实发送开关（用户批准新增，默认关闭＝纯模拟，行为与旧版一致） ----
+    # 开启后：调度/手动执行经 GuardedSender 守卫后由 RoutingSender 路由到
+    # AutoWeComSender（模拟人工键鼠在企业微信窗口内搜索群并粘贴发送）。
+    REAL_SEND_KEY = "real_send_enabled"
+
+    def get_real_send(self) -> bool:
+        raw = self.repo.get_setting(self.REAL_SEND_KEY)
+        return str(raw or "").strip().lower() in ("1", "true", "on", "yes")
+
+    def set_real_send(self, enabled) -> bool:
+        value = bool(enabled)
+        self.repo.set_setting(self.REAL_SEND_KEY, "1" if value else "0")
+        logger.warning("真实发送开关已%s（开启后消息将真实出现在企业微信群中）",
+                       "开启" if value else "关闭")
+        return value
+
     def ensure_app_defaults(self) -> None:
         """应用启动时写入默认配置（仅缺失时写，不覆盖用户已有设置）。"""
         if self.repo.get_setting(self.MAX_RETRIES_KEY) is None:

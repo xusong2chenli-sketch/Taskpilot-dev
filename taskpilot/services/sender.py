@@ -61,3 +61,35 @@ class GuardedSender:
             logger.error("发送守卫拒绝：wxid=%r，原因=%s", wxid, reason)
             return SendResult(False, f"[发送守卫拒绝] {reason}", True, retryable=False)
         return self.inner.send(wxid, group_name, message)
+
+
+class RoutingSender:
+    """按运行时「真实发送」开关路由：模拟（默认）或真实（UI 自动化键鼠）。
+
+    - 开关每次 send 时读取，保存后立即生效，无需重启；
+    - 真实发送前必须经群映射把外部平台原始群名解析为本机企业微信实际群名，
+      未映射一律拒绝（不猜测、不广播、不回落模拟）；
+    - 真实发送器抛出的异常（提交后结果不确定）原样上抛，由调度层转
+      needs_review 人工核验，绝不自动重发。
+    """
+
+    def __init__(self, mock, real, settings, group_resolver=None):
+        self.mock = mock
+        self.real = real
+        self.settings = settings
+        self.group_resolver = group_resolver
+
+    def send(self, wxid: str, group_name: str, message: str) -> SendResult:
+        if not self.settings.get_real_send():
+            return self.mock.send(wxid, group_name, message)
+        actual = group_name
+        if self.group_resolver is not None:
+            mapped, status = self.group_resolver(group_name)
+            if status != "mapped" or not str(mapped or "").strip():
+                return SendResult(
+                    False,
+                    f"[真实发送拒绝] 群「{group_name}」未建立到实际企业微信群的映射，"
+                    "禁止发送（请先在「群配置管理」完成映射并人工确认群名）",
+                    simulated=False, retryable=False)
+            actual = str(mapped).strip()
+        return self.real.send(wxid, actual, message)

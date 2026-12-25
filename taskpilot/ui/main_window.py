@@ -1,9 +1,11 @@
+import os
+
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
     QTableWidget,QTableWidgetItem,QMessageBox,QDialog,QFormLayout,QLineEdit,QTextEdit,QDateTimeEdit,
     QComboBox,QSpinBox,QInputDialog,QCheckBox,QStackedWidget,QSystemTrayIcon,QMenu,QSizePolicy)
 from PySide6.QtCore import QDateTime,QTimer,Signal,Qt
 from PySide6.QtGui import QIcon,QPixmap,QPainter,QColor
-from ..config import APP_VERSION
+from ..config import APP_VERSION, resource_path
 from ..models import Task,task_display_name
 from ..services.task_service import TaskService
 from ..services.scheduler import TaskScheduler
@@ -230,7 +232,7 @@ class SendLogDialog(QDialog):
         self.setWindowTitle(f"发送日志{'（任务 '+str(task_id)+'）' if task_id else '（全部任务）'}")
         self.resize(860,460)
         layout=QVBoxLayout(self)
-        hint=QLabel("所有日志均为模拟发送记录（未真实发送）。「尝试」为该任务的第几次执行。")
+        hint=QLabel("发送记录如实标注模拟/真实发送。「尝试」为该任务的第几次执行。")
         hint.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:8px"); layout.addWidget(hint)
         logs=repo.list_send_logs(task_id)
         table=QTableWidget(len(logs),6)
@@ -249,7 +251,7 @@ class ExecutionLogDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"执行记录（任务 {task_id}）"); self.resize(900,480)
         layout=QVBoxLayout(self)
-        hint=QLabel("每次实际发送对应唯一执行记录（任务ID+执行序号幂等防重）。本轮均为模拟发送；"
+        hint=QLabel("每次实际发送对应唯一执行记录（任务ID+执行序号幂等防重）。模拟/真实发送如实标注；"
                     "真实发送结果不确定时进入待人工核验，绝不自动重发。")
         hint.setStyleSheet("color:#9b5b00;background:#fff3d8;padding:8px"); layout.addWidget(hint)
         execs=repo.list_executions(task_id)
@@ -560,6 +562,7 @@ class MainWindow(QMainWindow):
         self._last_sync_summary="尚未同步"; self._last_schedule_summary="尚未运行"
         self._manual_sync_pending=False
         self.setWindowTitle(f"TaskPilot - 开发测试版 {APP_VERSION}")
+        self.setWindowIcon(self._app_icon())
         self.resize(1440, 960)
         self.setMinimumSize(1120, 760)
         apply_theme(self)  # TP-UI-001：统一主题（styles/theme.py 唯一来源）
@@ -674,8 +677,9 @@ class MainWindow(QMainWindow):
         text=" + ".join(parts)
         return text+"（本阶段不发送）" if len(parts)>1 else text
     def _update_status_labels(self):
+        real_send = bool(self.settings.get_real_send())
         self.sync_status.setText(f"同步状态：{self._last_sync_summary}（间隔 {self.settings.get_sync_interval()} 秒，{self._sync_source_text()}）")
-        self.schedule_status.setText(f"调度状态：{self._last_schedule_summary}（每 5 秒后台扫描，模拟发送）")
+        self.schedule_status.setText(f"调度状态：{self._last_schedule_summary}（每 5 秒后台扫描，{'真实发送' if real_send else '模拟发送'}）")
         self._refresh_topbar()
     def _refresh_topbar(self):
         """TP-UI-001：顶部状态栏从真实服务读取节点/同步状态（企微登录固定标注未接入）。"""
@@ -685,6 +689,8 @@ class MainWindow(QMainWindow):
         self.topbar.refresh(node["state"],node.get("wxid") or "",
                             bool(config.get("auto_sync_enabled",True)),
                             config.get("last_sync_at") or "",self.settings.get_sync_interval())
+        try: self.topbar.set_send_mode(bool(self.settings.get_real_send()))
+        except Exception: pass  # 模式芯片刷新失败不阻塞主界面
         # TP-UI-003：双平台连接状态/运行模式/授权标识（真实服务口径，单平台异常不影响另一平台展示）
         if getattr(self,"workbench",None) is not None:
             try: self.topbar.refresh_platforms(self.workbench.get_platform_states())
@@ -995,6 +1001,8 @@ class MainWindow(QMainWindow):
             b.setCursor(Qt.PointingHandCursor)
             bl.addWidget(b)
         self._bottom_bar = bar
+        # 用户要求（2026-12-25）：隐藏底部节点状态与任务控制栏，减少页面拥挤
+        bar.setVisible(False)
         parent_layout.addWidget(bar)
         self._refresh_bottom_bar()
 
@@ -1005,8 +1013,13 @@ class MainWindow(QMainWindow):
         node = self.node_service.get_node()
         wxid = node.get("wxid") or ""
         state = node.get("state", "unconfigured")
+        try:
+            real = bool(self.settings.get_real_send())
+        except Exception:  # noqa: BLE001 —— 读取异常按模拟（fail closed）
+            real = False
+        mode_text = "真实发送" if real else "模拟模式"
         if state == "configured" and wxid:
-            bar.setText(f"当前节点：{wxid}  |  运行状态：正常（模拟模式）")
+            bar.setText(f"当前节点：{wxid}  |  运行状态：正常（{mode_text}）")
         elif state == "pending_confirm":
             bar.setText("当前节点：待确认  |  任务执行已暂停")
         else:
@@ -1121,13 +1134,20 @@ class MainWindow(QMainWindow):
         if row is None:
             QMessageBox.information(self,"无法查看","任务不存在或已被删除"); self.refresh(); return
         TaskDetailDialog(self,row).exec()
+    @staticmethod
+    def _app_icon():
+        """应用图标：直接使用 taskpilot/assets/logo.png 原图，缺失时回退原蓝底 T。"""
+        png = resource_path(os.path.join("assets", "logo_mark.png"))
+        if os.path.exists(png):
+            return QIcon(png)
+        pm = QPixmap(32, 32); pm.fill(QColor(theme.PRIMARY))
+        painter = QPainter(pm); painter.setPen(QColor("#FFFFFF"))
+        font = painter.font(); font.setBold(True); font.setPixelSize(20); painter.setFont(font)
+        painter.drawText(pm.rect(), Qt.AlignCenter, "T"); painter.end()
+        return QIcon(pm)
     def _init_tray(self):
-        """系统托盘：蓝底 T 图标；双击恢复窗口；右键菜单显示/退出。"""
-        pm=QPixmap(32,32); pm.fill(QColor(theme.PRIMARY))
-        painter=QPainter(pm); painter.setPen(QColor("#FFFFFF"))
-        font=painter.font(); font.setBold(True); font.setPixelSize(20); painter.setFont(font)
-        painter.drawText(pm.rect(),Qt.AlignCenter,"T"); painter.end()
-        self.tray=QSystemTrayIcon(QIcon(pm),self)
+        """系统托盘：应用 logo 图标；双击恢复窗口；右键菜单显示/退出。"""
+        self.tray=QSystemTrayIcon(self._app_icon(),self)
         self.tray.setToolTip(f"TaskPilot 开发测试版 {APP_VERSION}")
         menu=QMenu(self)
         menu.addAction("显示主窗口",self._restore_from_tray)

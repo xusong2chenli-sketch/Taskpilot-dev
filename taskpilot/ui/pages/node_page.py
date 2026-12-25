@@ -5,14 +5,15 @@ NodeConfigDialog（二次确认、在途发送保护、不匹配任务清扫均�
 严格执行 wxid 完全匹配规则，不允许多节点执行。
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
-                               QTableWidget, QHeaderView, QTableWidgetItem)
+                               QTableWidget, QHeaderView, QTableWidgetItem, QScrollArea, QGridLayout)
+from PySide6.QtCore import Qt
 
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
 from ..components.page_header import PageHeader
 from ..styles import theme
 
 
-def _card_frame(title_text):
+def _card_frame(title_text, body_spacing=10, body_margins=(16, 12, 16, 14)):
     frame = QFrame()
     frame.setObjectName("Card")
     outer = QVBoxLayout(frame)
@@ -20,7 +21,7 @@ def _card_frame(title_text):
     outer.setSpacing(0)
     header = QFrame()
     header.setObjectName("CardBlueHeader")
-    header.setFixedHeight(36)
+    header.setFixedHeight(38)
     hl = QHBoxLayout(header)
     hl.setContentsMargins(14, 0, 14, 0)
     title = QLabel(title_text)
@@ -30,8 +31,8 @@ def _card_frame(title_text):
     body = QWidget()
     body.setObjectName("CardBody")
     lay = QVBoxLayout(body)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(6)
+    lay.setContentsMargins(*body_margins)
+    lay.setSpacing(body_spacing)
     outer.addWidget(body, 1)
     return frame, lay
 
@@ -41,18 +42,34 @@ class NodePage(QWidget):
         super().__init__()
         self.win = win
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 8)
-        layout.setSpacing(theme.SPACING)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         header = PageHeader("节点设置", "单机单节点 · 一台电脑只允许配置一个节点 wxid")
         layout.addWidget(header)
-        layout.addWidget(hint("任务 wxid 必须与本机节点 wxid 完全一致（去除首尾空格后精确匹配，区分大小写）才会被接收和执行。"
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll_w = QWidget()
+        grid = QGridLayout(scroll_w)
+        grid.setContentsMargins(16, 12, 16, 8)
+        grid.setHorizontalSpacing(theme.SPACING)
+        grid.setVerticalSpacing(theme.SPACING)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        scroll.setWidget(scroll_w)
+        layout.addWidget(scroll, 1)
+
+        # 顶部提示（跨两列）
+        grid.addWidget(hint("任务 wxid 必须与本机节点 wxid 完全一致（去除首尾空格后精确匹配，区分大小写）才会被接收和执行。"
                               "空 wxid、未配置节点、待确认节点一律禁止执行。修改节点期间禁止启动新的发送，"
-                              "在途发送受保护机制约束（不会因等待超时被强制终止）。", "warn"))
+                              "在途发送受保护机制约束（不会因等待超时被强制终止）。", "warn"), 0, 0, 1, 2)
+
+        # 左列：节点信息
         info_card, fl = _card_frame("节点信息")
         self.info_label = QLabel()
         self.info_label.setWordWrap(True)
         fl.addWidget(self.info_label)
-        layout.addWidget(info_card)
         bar = QHBoxLayout()
         config_btn = QPushButton("配置 / 修改节点")
         config_btn.clicked.connect(self.open_config)
@@ -62,10 +79,13 @@ class NodePage(QWidget):
         refresh.clicked.connect(self.refresh)
         bar.addWidget(refresh)
         bar.addStretch(1)
-        layout.addLayout(bar)
-        layout.addWidget(hint("变更确认提示：修改节点 wxid 需在弹出的配置窗口中二次确认；"
+        fl.addLayout(bar)
+        fl.addWidget(hint("变更确认提示：修改节点 wxid 需在弹出的配置窗口中二次确认；"
                               "修改后与新节点不匹配的未完成任务将停止执行（历史记录保留不删除）。"
                               "本页面不提供第二个节点的任何配置入口。", "info"))
+        grid.addWidget(info_card, 1, 0, Qt.AlignTop)
+
+        # 右列：节点变更记录
         # TP-UI-002-07：节点变更记录（NodeService.change_log，最近 50 条，最新在前）
         log_card, log_lay = _card_frame("节点变更记录（最近 50 条，最新在前；来自服务层操作日志）")
         self.log_table = QTableWidget(0, 6)
@@ -76,7 +96,8 @@ class NodePage(QWidget):
         log_lay.addWidget(self.log_table, 1)
         self.log_empty = empty_label("暂无节点变更记录")
         log_lay.addWidget(self.log_empty)
-        layout.addWidget(log_card, 1)
+        grid.addWidget(log_card, 1, 1, Qt.AlignTop)
+        grid.setRowStretch(2, 1)
 
     def refresh(self):
         try:

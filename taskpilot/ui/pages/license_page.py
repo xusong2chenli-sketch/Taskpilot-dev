@@ -6,7 +6,8 @@
 未配置校验密钥时保持占位模式，不显示任何虚假的已授权结果。
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
-                               QFormLayout, QFrame, QMessageBox, QCheckBox)
+                               QFormLayout, QFrame, QMessageBox, QCheckBox, QScrollArea, QGridLayout)
+from PySide6.QtCore import Qt
 
 from ..components.feedback import hint
 from ..components.page_header import PageHeader
@@ -17,7 +18,7 @@ from ...services.license_service import (LicenseError, LicenseService,
 from ...services.security_audit import audit_summary, windows_acl_note
 
 
-def _card_frame(title_text):
+def _card_frame(title_text, body_spacing=10, body_margins=(16, 12, 16, 14)):
     frame = QFrame()
     frame.setObjectName("Card")
     outer = QVBoxLayout(frame)
@@ -25,7 +26,7 @@ def _card_frame(title_text):
     outer.setSpacing(0)
     header = QFrame()
     header.setObjectName("CardBlueHeader")
-    header.setFixedHeight(36)
+    header.setFixedHeight(38)
     hl = QHBoxLayout(header)
     hl.setContentsMargins(14, 0, 14, 0)
     title = QLabel(title_text)
@@ -35,8 +36,8 @@ def _card_frame(title_text):
     body = QWidget()
     body.setObjectName("CardBody")
     lay = QVBoxLayout(body)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(6)
+    lay.setContentsMargins(*body_margins)
+    lay.setSpacing(body_spacing)
     outer.addWidget(body, 1)
     return frame, lay
 
@@ -47,13 +48,30 @@ class LicensePage(QWidget):
         self.win = win
         self.service = LicenseService(win.repo)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 8)
-        layout.setSpacing(theme.SPACING)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         header = PageHeader("软件授权", "一机一码授权 · 本地校验已启用（签发为模拟，服务器未部署）")
         layout.addWidget(header)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll_w = QWidget()
+        grid = QGridLayout(scroll_w)
+        grid.setContentsMargins(16, 12, 16, 8)
+        grid.setHorizontalSpacing(theme.SPACING)
+        grid.setVerticalSpacing(theme.SPACING)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        scroll.setWidget(scroll_w)
+        layout.addWidget(scroll, 1)
+
+        # 顶部提示（跨两列）
         self.mode_hint = hint("校验密钥未配置（环境变量 TASKPILOT_LICENSE_SECRET），"
                               "当前为占位模式：不校验授权、不限制功能，仅开发测试用途。", "warn")
-        layout.addWidget(self.mode_hint)
+        grid.addWidget(self.mode_hint, 0, 0, 1, 2)
+
+        # 左列：授权状态
         card, cl = _card_frame("授权状态")
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
@@ -71,17 +89,19 @@ class LicensePage(QWidget):
         self.server_label = QLabel("-")
         form.addRow("授权服务器连接", self.server_label)
         cl.addLayout(form)
-        layout.addWidget(card)
         self.activate_btn = QPushButton("激活")
         self.activate_btn.clicked.connect(self._on_activate)
-        layout.addWidget(self.activate_btn)
+        cl.addWidget(self.activate_btn)
         row = QHBoxLayout()
         self.deactivate_btn = QPushButton("解除激活")
         self.deactivate_btn.setToolTip("清除本机授权记录（模拟签发环境用于重置测试状态）")
         self.deactivate_btn.clicked.connect(self._on_deactivate)
         row.addWidget(self.deactivate_btn)
         row.addStretch(1)
-        layout.addLayout(row)
+        cl.addLayout(row)
+        grid.addWidget(card, 1, 0, Qt.AlignTop)
+
+        # 右列：安全加固
         # TP-SEC-001：授权强制校验开关 + 安全审计入口
         gate_card, gl = _card_frame("安全加固（TP-SEC-001）")
         self.enforce_check = QCheckBox("强制授权校验（未授权时拦截任务执行，fail closed）")
@@ -104,8 +124,8 @@ class LicensePage(QWidget):
         self.acl_label = QLabel(windows_acl_note())
         self.acl_label.setWordWrap(True)
         gl.addWidget(self.acl_label)
-        layout.addWidget(gate_card)
-        layout.addStretch(1)
+        grid.addWidget(gate_card, 1, 1, Qt.AlignTop)
+        grid.setRowStretch(2, 1)
         self.refresh()
 
     def _on_enforce_toggle(self, checked):

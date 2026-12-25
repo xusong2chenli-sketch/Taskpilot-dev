@@ -151,6 +151,17 @@ class ApiConfigService:
         config = self.get_config()
         config["base_url"] = url
         config["api_key"] = key
+        # sxjob 专项（H-015 取证根因）：用户常把成功客户端展示的完整接口地址
+        # （…/openapi/job/list）填进"API 服务地址"，适配器按根地址语义再拼
+        # /job/list → 重复路径 → 平台回 422/90006 被误报为 Key 无权限。
+        # 适配层已做防呆（见 sxjob_api_adapter._normalize_base_url，等价于
+        # 成功客户端直接请求 src.url 的效果），此处如实记录一次纠正日志，
+        # 不阻断保存、不改写用户输入（地址原样保留）。
+        if (self.platform == PLATFORM_SXJOB and url
+                and urlparse(url).path.rstrip("/").endswith("/job/list")):
+            logger.warning("sxjob API 服务地址填的是完整接口路径（%s）：适配器已自动按"
+                           " OpenAPI 根地址处理（等价直接请求该接口）；建议改为填写 "
+                           "%s（不含 /job/list 后缀）", url, self.default_base_url)
         if url and key:
             # sxjob 无模拟服务：配置齐备即真实只读（未探测）
             config["connection_state"] = (STATE_REAL_CONFIGURED

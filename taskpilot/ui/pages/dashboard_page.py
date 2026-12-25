@@ -152,7 +152,10 @@ class DashboardPage(QWidget):
         right_layout.setSpacing(theme.SPACING)
         right_layout.addWidget(self._build_progress_card())
         right_layout.addWidget(self._build_ledger_card(), 1)
-        right_layout.addWidget(self._build_system_card(), 1)
+        # 用户要求（2026-12-25）：工作台页面拥挤，系统运行状态卡隐藏不展示
+        _sys_card = self._build_system_card()
+        _sys_card.setVisible(False)
+        right_layout.addWidget(_sys_card, 1)
         self.main_split.addWidget(left)
         self.main_split.addWidget(right)
         self.main_split.setStretchFactor(0, 3)
@@ -716,17 +719,28 @@ class DashboardPage(QWidget):
                 state.setText(f"正常{(' · ' + note) if note else ''}")
                 state.setStyleSheet(f"color: {theme.SUCCESS}; font-size: 12px; font-weight: 500; background: transparent;")
             else:
-                mark = "未接入" if key in ("sender", "license") else "异常"
+                # 发送引擎关闭真实发送时属"未开启"而非"未接入"；授权仍为未接入
+                if key == "sender":
+                    mark = "未开启"
+                elif key == "license":
+                    mark = "未接入"
+                else:
+                    mark = "异常"
                 state.setText(f"{mark}{(' · ' + note) if note else ''}")
                 state.setStyleSheet(f"color: {theme.DANGER}; font-size: 12px; font-weight: 500; background: transparent;")
 
     def _refresh_control_bar(self):
         node = self.win.node_service.get_node()
+        try:
+            real_send = bool(self.win.settings.get_real_send())
+        except Exception:  # noqa: BLE001 —— 读取异常按模拟（fail closed）
+            real_send = False
+        mode_text = "真实发送模式" if real_send else "模拟模式"
         if node["state"] == "configured" and node.get("wxid"):
-            self.control_node_label.setText(f"● 节点：{node['wxid']}（单机单节点） · 模拟模式：真实企微发送未接入")
+            self.control_node_label.setText(f"● 节点：{node['wxid']}（单机单节点） · {mode_text}")
             self.control_node_label.setStyleSheet(f"color: {theme.SUCCESS}; font-size: 13px; font-weight: 500;")
         else:
-            self.control_node_label.setText("● 节点：未配置/待确认（配置前不执行任务） · 模拟模式")
+            self.control_node_label.setText(f"● 节点：未配置/待确认（配置前不执行任务） · {mode_text}")
             self.control_node_label.setStyleSheet(f"color: {theme.WARNING}; font-size: 13px; font-weight: 500;")
         busy = getattr(self.win, "_manual_sync_pending", False)
         self.sync_btn.setEnabled(not busy)

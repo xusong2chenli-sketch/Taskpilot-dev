@@ -230,6 +230,18 @@ class ConfigService:
                    AUDIT_SUCCESS, "授权强制校验开关已%s" % ("开启" if saved else "关闭"))
         return {"ok": True, "value": saved}
 
+    # ---- 真实发送开关（默认关闭＝纯模拟） ----
+    def get_real_send(self) -> bool:
+        return self.settings.get_real_send()
+
+    def set_real_send(self, enabled: bool) -> dict:
+        prev = self.settings.get_real_send()
+        saved = self.settings.set_real_send(bool(enabled))
+        self.audit("real_send_enabled", "security",
+                   "on" if prev else "off", "on" if saved else "off",
+                   AUDIT_SUCCESS, "真实发送开关已%s" % ("开启" if saved else "关闭"))
+        return {"ok": True, "value": saved}
+
     # ---- 日志级别 ----
     def get_log_level(self) -> str:
         raw = (self.repo.get_setting(LOG_LEVEL_KEY) or DEFAULT_LOG_LEVEL)

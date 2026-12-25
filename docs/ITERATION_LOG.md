@@ -159,3 +159,21 @@
 - **交付物**：`docs/排查报告_sxjob专项_422-90006.md`、`docs/test_logs/sxjob_AB复现_20261224.log`、`docs/ai_handoff/qwen_to_chatgpt/H-015-sxjob专项-422-90006-排查交接.md`。
 - **编号说明**：原拟用 H-014，但推送前发现远程分支已有 ChatGPT 侧提交 c4c0eab（`docs/ai_handoff/chatgpt_to_qwen/H-014-TP-0.2.1-独立总验收意见.md`，结论"暂不通过独立总验收"，并要求后续交接从 H-015 起）——按其指令本交接改用 **H-015**，不覆盖对方文件。
 - **遗留**：修复实施与单测待 H-015 审核通过后进行；工作区其余未提交改动（UI 布局/logo）仍按用户指令待确认后统一入库；ChatGPT 总验收整改项（H014-01 数据库恢复并发安全、H014-02 调度暂停竞态、H014-03 四项过期回归断言、H014-04 项目状态文档、H014-05/06 交付证据补齐、H014-07 产物独立复核）待用户确认后逐项处理。
+- **修复实施追加（同日，用户提供成功客户端 C# 源码并明确要求参考其调用逻辑）**：适配层新增 `_normalize_base_url` 防呆剥回根地址＋默认超时 10→15 秒对齐参考（sxjob_api_adapter.py，仅 sxjob 生效，hnwb 零变化）；`save_config` 误填完整接口路径时记 warning 不阻断保存；sync_page 占位文案补充根地址提示；`tests/test_tp001r3.py` 新增 SxjobBaseUrlNormalizeTests 6 用例（make_adapter 夹具支持覆盖 base_url，未显式传入行为不变），定向回归 test_tp001r3+test_real_api_tp001r2 **150/150 OK**；本机现有误填配置端到端真实只读验证通过（规范化剥回根地址、health_check 通过、code=200/total=1155/limit=20/offset=0/list=20 条，与成功客户端逐项一致）。鉴权逻辑（X-Api-Key 头、BUSINESS_AUTH_CODES 错误分类）零改动。按用户"暂停提交 git"指令，本修复留在工作区未入库。
+
+
+## 2026-12-25 ｜ TP-SXJOB-FILTER-001 —— 泗县招聘网职位筛选与测试拉取（+真实发送新增需求，同轮入库）
+
+- **任务**：按任务书四阶段原则（筛选→导入→群分配→真实发送）实现 sxjob 职位筛选工作台；期间用户新增「真实发送」需求（键鼠模拟人工发送企业微信群，参考其提供的 C# ToolSender 设计），同轮开发并真机实测。
+- **变更**：
+  - 新增 `taskpilot/services/job_filter_service.py`（480 行，条件模型/白名单映射/服务端-本地筛选边界/分页拉取/企业去重/FilterResult）、`taskpilot/ui/dialogs/job_filter_dialog.py`（545 行，测试拉取/导入确认 UI）、`tests/test_tp_sxjob_filter_001.py`（34 项）。
+  - `sxjob_api_adapter.py`：SXJOB_QUERY_WHITELIST 12 参数白名单 + H-015 修复（_normalize_base_url 防呆、超时 15s；鉴权逻辑零改动，hnwb 零变化）。
+  - `migrations.py`：幂等补播 `sxjob_filter_config` 单键 JSON（零 DDL、不升 SCHEMA_VERSION）。
+  - 新增 `taskpilot/services/wxwork_auto.py`（290 行）+ `tests/test_tp_realsend_001.py`（16 项）：真实发送链路（RoutingSender 按 real_send_enabled 路由；未映射一律拒绝；submitted 前异常可重试、之后 needs_review 绝不自动重发；审计 CSV 不落正文）。排障三轮：64 位 ctypes 句柄截断致假成功（_declare 全量类型声明+剪贴板读回校验）；前台校验误判（ensure_foreground）；Esc 致企微最小化（移除 Esc，对齐参考实现）。
+  - UI 优化（用户反馈）：系统设置去重叠；群配置/同步/核验/节点/授权页左右分区；核验/节点/授权文字说明对齐发送记录样式；logo 换原图铺满；工作台隐藏系统运行状态卡与底部节点控制栏（setVisible(False)，逻辑保留）。
+  - 打包：`TaskPilot_0.2.1.spec` datas 含 assets、icon；`config.py` 新增 resource_path。
+- **取证**：12 白名单参数真实 GET 全部生效（基线 total=1157，见实现说明 §2）；真机发送 #1171/#1172 审计 OK/completed，用户确认进群且窗口不再最小化。
+- **测试**：L1 filter 34/34、realsend 16/16；L2 send_safety+node_rule+reliability 135/135；int001+ui_framework+workbench+filter 105 项仅 1 既有基线失败（license 断言，H-014 对象）。日志 `docs/test_logs/test_TP-SXJOB-FILTER-001_20261225.md`（SHA-256 d0a912061ef7ddad065518f7adb3bf12f22caf7b53c171a7b4f7cb351b1ac8a6）。GUI 截图 7 态 `docs/ui_screenshots_filter_001/`。
+- **交付物**：实现说明、操作手册、测试日志、截图、H-016 交接。
+- **遗留**：subarea/category/region 无字典接口需手填 ID；搜索结果首命中名称二次核对未做（相似群错发风险）；全量分页截断；H-014 整改项待处理。
+- **验收口径**：开发完成+实测通过，**未宣称验收通过**，等待 ChatGPT 独立复审。

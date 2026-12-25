@@ -5,10 +5,14 @@
 底部独立授权状态卡+版本号。
 后续新增功能必须沿用本结构，不允许各模块自行设计窗口风格。
 """
+import os
+
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton,
                                 QButtonGroup, QSizePolicy, QHBoxLayout)
 from PySide6.QtCore import Signal, Qt
-from PySide6.QtGui import QPainter, QColor
+from PySide6.QtGui import QPainter, QColor, QPixmap
+
+from ...config import resource_path
 
 # (页面key, 图标, 菜单文字)
 NAV_ITEMS = [
@@ -39,8 +43,14 @@ class Sidebar(QWidget):
         brand_row = QHBoxLayout()
         brand_row.setContentsMargins(20, 24, 20, 6)
         brand_row.setSpacing(8)
-        brand_icon = QLabel("✈️")
-        brand_icon.setStyleSheet("font-size: 24px; background: transparent; color: #FFFFFF;")
+        brand_icon = QLabel()
+        logo_path = resource_path(os.path.join("assets", "logo_mark.png"))
+        if os.path.exists(logo_path):
+            pm = QPixmap(logo_path).scaled(26, 26, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            brand_icon.setPixmap(pm)
+        else:
+            brand_icon.setText("✈️")
+        brand_icon.setStyleSheet("background: transparent;")
         brand_text = QLabel("TaskPilot")
         brand_text.setObjectName("SidebarBrand")
         brand_text.setStyleSheet("font-size: 18px; font-weight: 800; color: #FFFFFF; background: transparent; letter-spacing: 2px; padding: 0;")

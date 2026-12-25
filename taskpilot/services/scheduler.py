@@ -36,8 +36,9 @@ from .account_service import AccountRepository, AccountService
 from .license_service import LicenseService
 from .node_service import NodeService
 from .send_authorization import SendAuthorizationService, REASON_NODE_CHANGE
-from .sender import GuardedSender, MockWeComSender
+from .sender import GuardedSender, MockWeComSender, RoutingSender
 from .settings_service import SettingsService
+from .wxwork_auto import AutoWeComSender
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +64,15 @@ class TaskScheduler:
         self.repo = repo
         self.accounts = account_service or AccountService(AccountRepository(repo.db))
         self.node = node_service or NodeService(repo.db, accounts=self.accounts)
-        # 0.1.4：默认发送器为 GuardedSender（发送入口最后一道节点校验，P0-06）
-        self.sender = sender or GuardedSender(MockWeComSender(), self.node)
         self.settings = settings or SettingsService(repo)
+        # 0.1.4：默认发送器为 GuardedSender（发送入口最后一道节点校验，P0-06）。
+        # 真实发送（用户批准新增）：内层换为 RoutingSender——「真实发送」开关关闭
+        # （默认）时行为与旧版完全一致（纯模拟）；开启后按群映射解析实际企微群名，
+        # 经 AutoWeComSender 模拟人工键鼠真实发送。守卫校验对两种模式一律先行。
+        self._task_group = None
+        self.sender = sender or GuardedSender(
+            RoutingSender(MockWeComSender(), AutoWeComSender(), self.settings,
+                          self._resolve_actual_group), self.node)
         # TP-SEC-001：软件授权服务（默认关闭门控；开启强制校验后未授权一律拦截）
         self.license = license_service or LicenseService(repo)
         # 0.1.5：统一发送授权（节点快照+版本+租约+幂等执行记录）
@@ -85,6 +92,13 @@ class TaskScheduler:
             self.events.publish_simple(event_type, "scheduler", payload)
         except Exception as exc:  # noqa: BLE001 —— 事件失败不得破坏任务事务结果
             logger.error("事件发布失败（不影响调度）：%s", exc)
+
+    def _resolve_actual_group(self, external_group_name):
+        """外部群名 → 实际企微群名（复用 TaskGroupService 映射，不另建体系）。"""
+        if self._task_group is None:
+            from .task_group_service import TaskGroupService
+            self._task_group = TaskGroupService(self.repo)
+        return self._task_group.resolve_group(external_group_name)
 
     # ---- 崩溃恢复：认领超时的 sending 任务 ----
     def recover_stale(self, now_dt: datetime) -> int:
@@ -278,7 +292,9 @@ class TaskScheduler:
                 # ⑦ 终态事务：任务状态+日志+执行记录+租约释放同事务提交，凭据条件防覆盖
                 # last_error 记录发送器原始失败原因
                 if result.success:
-                    status, next_at, last_error, incr = "simulated", None, None, False
+                    # 真实发送成功落 completed，模拟成功保持 simulated
+                    status = "completed" if not result.simulated else "simulated"
+                    next_at, last_error, incr = None, None, False
                 elif not getattr(result, "retryable", True) or retry_count >= max_retries:
                     status, next_at, last_error, incr = "failed", None, result.detail, False
                 else:

@@ -7,7 +7,8 @@
 """
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QTableWidget, QHeaderView, QTableWidgetItem, QInputDialog, QMessageBox,
-                               QFrame)
+                               QFrame, QScrollArea, QGridLayout)
+from PySide6.QtCore import Qt
 
 from ...services.review_service import ReviewService
 from ..components.feedback import hint, empty_label, sync_table_empty, report_error
@@ -16,7 +17,7 @@ from .task_page import TaskDetailDialog
 from ..styles import theme
 
 
-def _card_frame(title_text):
+def _card_frame(title_text, body_spacing=10, body_margins=(16, 12, 16, 14)):
     frame = QFrame()
     frame.setObjectName("Card")
     outer = QVBoxLayout(frame)
@@ -24,7 +25,7 @@ def _card_frame(title_text):
     outer.setSpacing(0)
     header = QFrame()
     header.setObjectName("CardBlueHeader")
-    header.setFixedHeight(36)
+    header.setFixedHeight(38)
     hl = QHBoxLayout(header)
     hl.setContentsMargins(14, 0, 14, 0)
     title = QLabel(title_text)
@@ -34,8 +35,8 @@ def _card_frame(title_text):
     body = QWidget()
     body.setObjectName("CardBody")
     lay = QVBoxLayout(body)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(6)
+    lay.setContentsMargins(*body_margins)
+    lay.setSpacing(body_spacing)
     outer.addWidget(body, 1)
     return frame, lay
 
@@ -46,13 +47,30 @@ class ReviewPage(QWidget):
         self.win = win
         self.review = ReviewService(win.repo)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 8)
-        layout.setSpacing(theme.SPACING)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         header = PageHeader("人工核验", "发送结果不确定任务的人工处理 · 调度器不会自动重发")
         layout.addWidget(header)
-        layout.addWidget(hint("以下任务的实际发送结果无法确认（执行超时/异常中断/节点修改等待超时）。"
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll_w = QWidget()
+        grid = QGridLayout(scroll_w)
+        grid.setContentsMargins(16, 12, 16, 8)
+        grid.setHorizontalSpacing(theme.SPACING)
+        grid.setVerticalSpacing(theme.SPACING)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        scroll.setWidget(scroll_w)
+        layout.addWidget(scroll, 1)
+
+        # 顶部提示（跨两列）
+        grid.addWidget(hint("以下任务的实际发送结果无法确认（执行超时/异常中断/节点修改等待超时）。"
                               "心跳超时不代表原发送线程已停止：执行者仍存活时核验操作会被安全拒绝。"
-                              "宁可等待核验，也不冒险重复发送企业微信消息。", "warn"))
+                              "宁可等待核验，也不冒险重复发送企业微信消息。", "warn"), 0, 0, 1, 2)
+
+        # 左列：待人工核验任务
         task_card, task_lay = _card_frame("待人工核验任务")
         self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(["任务ID", "外部任务编号", "原执行记录ID", "节点wxid",
@@ -63,7 +81,20 @@ class ReviewPage(QWidget):
         task_lay.addWidget(self.table, 1)
         self.empty = empty_label("暂无待人工核验任务")
         task_lay.addWidget(self.empty)
-        layout.addWidget(task_card, 1)
+        grid.addWidget(task_card, 1, 0, Qt.AlignTop)
+
+        # 右列：核验操作记录
+        log_card, log_lay = _card_frame("核验操作记录（全部任务，含时间/操作/结果/原因，追加式不删除）")
+        self.log_table = QTableWidget(0, 6)
+        self.log_table.setHorizontalHeaderLabels(["核验ID", "任务ID", "操作", "结果", "原因", "时间"])
+        self.log_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.log_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
+        log_lay.addWidget(self.log_table)
+        self.log_empty = empty_label("暂无核验操作记录")
+        log_lay.addWidget(self.log_empty)
+        grid.addWidget(log_card, 1, 1, Qt.AlignTop)
+
+        # 操作栏（跨两列）
         bar = QHBoxLayout()
         # TP-UI-002：核验按钮引用（操作期间禁用防重复核验）+ 任务详情入口
         self.confirm_sent_btn = None
@@ -84,16 +115,8 @@ class ReviewPage(QWidget):
             elif label == "确认未发送并重新入队":
                 self.confirm_not_sent_btn = b
         bar.addStretch(1)
-        layout.addLayout(bar)
-        log_card, log_lay = _card_frame("核验操作记录（全部任务，含时间/操作/结果/原因，追加式不删除）")
-        self.log_table = QTableWidget(0, 6)
-        self.log_table.setHorizontalHeaderLabels(["核验ID", "任务ID", "操作", "结果", "原因", "时间"])
-        self.log_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.log_table.verticalHeader().setDefaultSectionSize(theme.TABLE_ROW_HEIGHT)
-        log_lay.addWidget(self.log_table)
-        self.log_empty = empty_label("暂无核验操作记录")
-        log_lay.addWidget(self.log_empty)
-        layout.addWidget(log_card)
+        grid.addLayout(bar, 2, 0, 1, 2)
+        grid.setRowStretch(3, 1)
 
     def refresh(self):
         try:

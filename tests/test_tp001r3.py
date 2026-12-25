@@ -489,7 +489,8 @@ class _R3SxBase(SxjobStubBase):
                       node_service=self.node, request_interval=0,
                       max_retries=2, backoff_base=0.01, backoff_cap=0.05)
         params.update(kw)
-        return SxjobApiAdapter(self.base, TEST_KEY_SX, **params)
+        base = params.pop("base_url", self.base)
+        return SxjobApiAdapter(base, TEST_KEY_SX, **params)
 
 
 class SxjobThrottleTests(_R3SxBase):
@@ -690,6 +691,48 @@ class SxjobPaginationGuardTests(_R3SxBase):
         # 实例私有配置：sxjob 的 max_retries=1 不影响 hnwb 默认值（无共享状态）
         self.assertEqual(hnwb_client.max_retries, 3)
         self.assertEqual(sx_client.max_retries, 1)
+
+
+class SxjobBaseUrlNormalizeTests(_R3SxBase):
+    """H-015 修复专项：用户误把完整接口地址填进 API 服务地址时的防呆。
+
+    根因复现（docs/test_logs/sxjob_AB复现_20261224.log）：base_url 含
+    /job/list 时再拼一次 → /job/list/job/list → 平台 422/90006。
+    修复后等价于成功客户端直接请求完整 URL 的效果。"""
+
+    def test_client_strips_business_path(self):
+        client = SxjobReadonlyClient(self.base + "/job/list", TEST_KEY_SX, timeout=5)
+        self.assertEqual(client.base_url, self.base)
+
+    def test_client_keeps_plain_base_unchanged(self):
+        client = SxjobReadonlyClient(self.base + "/", TEST_KEY_SX, timeout=5)
+        self.assertEqual(client.base_url, self.base)
+
+    def test_adapter_strips_business_path(self):
+        adapter = self.make_adapter(base_url=self.base + "/job/list")
+        self.assertEqual(adapter.base_url, self.base)
+        self.assertEqual(adapter.client.base_url, self.base)
+
+    def test_full_url_config_still_fetches(self):
+        """关键回归：配置填 https://.../job/list 也能正常分页拉取（不再 422）。"""
+        self.state.jobs = [make_sxjob_job(i) for i in range(9301, 9306)]  # 5 条
+        adapter = self.make_adapter(page_limit=2, base_url=self.base + "/job/list")
+        records = adapter.fetch_tasks()
+        self.assertEqual(len(records), 5)
+        paths = [r[1] for r in self.state.requests]
+        self.assertTrue(all(p == "/job/list" for p in paths), paths)
+
+    def test_health_check_with_business_path_ok(self):
+        self.state.jobs = [make_sxjob_job(9311)]
+        client = SxjobReadonlyClient(self.base + "/job/list", TEST_KEY_SX, timeout=5)
+        out = client.health_check()
+        self.assertTrue(out["ok"], out["message"])
+
+    def test_hnwb_platform_unaffected(self):
+        """防呆只作用于 sxjob：hnwb 适配器不做路径剥离（行为零变化）。"""
+        from taskpilot.adapters.real_api_adapter import HnwbReadonlyClient
+        hnwb = HnwbReadonlyClient("http://127.0.0.1:1/task/list", "demo-key", timeout=0.2)
+        self.assertEqual(hnwb.base_url, "http://127.0.0.1:1/task/list")
 
 
 if __name__ == "__main__":

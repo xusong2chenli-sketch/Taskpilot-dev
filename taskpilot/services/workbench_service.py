@@ -126,6 +126,12 @@ class WorkbenchService:
         for name, st in platforms.items():
             sync_notes.append(f"{name}：{st['state_label']}")
         sync_ok = any(st["state"] == STATE_CONNECTED_VERIFIED for st in platforms.values())
+        # 发送引擎按真实开关如实反映（默认关闭＝模拟；开启＝真实键鼠发送可用）
+        try:
+            from .settings_service import SettingsService
+            real_send = SettingsService(self.repo).get_real_send()
+        except Exception:  # noqa: BLE001 —— 状态读取异常按关闭处理（fail closed）
+            real_send = False
         return {
             "node": {"ok": node_ok,
                      "label": "企业微信节点",
@@ -135,9 +141,11 @@ class WorkbenchService:
             "database": {"ok": db_ok, "label": "数据库", "note": db_note},
             "sync": {"ok": sync_ok, "label": "平台同步", "note": "；".join(sync_notes)},
             "scheduler": {"ok": True, "label": "调度服务",
-                          "note": "随应用运行（模拟发送；真实企微发送未接入）"},
-            "sender": {"ok": False, "label": "发送引擎",
-                       "note": "模拟模式（真实企微发送未接入）"},
+                          "note": ("随应用运行（真实发送已开启）" if real_send
+                                   else "随应用运行（模拟发送）")},
+            "sender": {"ok": real_send, "label": "发送引擎",
+                       "note": ("真实模式（模拟人工键鼠发送企业微信群）" if real_send
+                                else "模拟模式（真实发送未开启，可在系统设置开启）")},
             "license": self._license_state(),
         }
 

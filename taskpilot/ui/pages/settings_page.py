@@ -8,7 +8,8 @@ import json
 
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QCheckBox, QComboBox, QFormLayout, QFrame, QDialog,
-                               QTextEdit, QMessageBox)
+                               QTextEdit, QMessageBox, QScrollArea, QGridLayout)
+from PySide6.QtCore import Qt
 
 from ...config import APP_VERSION, DATA_DIR
 from ...migrations import SCHEMA_VERSION
@@ -17,7 +18,7 @@ from ..components.page_header import PageHeader
 from ..styles import theme
 
 
-def _card_frame(title_text):
+def _card_frame(title_text, body_spacing=10, body_margins=(16, 12, 16, 14)):
     frame = QFrame()
     frame.setObjectName("Card")
     outer = QVBoxLayout(frame)
@@ -25,7 +26,7 @@ def _card_frame(title_text):
     outer.setSpacing(0)
     header = QFrame()
     header.setObjectName("CardBlueHeader")
-    header.setFixedHeight(36)
+    header.setFixedHeight(38)
     hl = QHBoxLayout(header)
     hl.setContentsMargins(14, 0, 14, 0)
     title = QLabel(title_text)
@@ -35,8 +36,8 @@ def _card_frame(title_text):
     body = QWidget()
     body.setObjectName("CardBody")
     lay = QVBoxLayout(body)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(6)
+    lay.setContentsMargins(*body_margins)
+    lay.setSpacing(body_spacing)
     outer.addWidget(body, 1)
     return frame, lay
 
@@ -122,15 +123,32 @@ class SettingsPage(QWidget):
         super().__init__()
         self.win = win
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 8)
-        layout.setSpacing(theme.SPACING)
-        header = PageHeader("系统设置", "窗口行为 · 同步与重试 · 日志与数据库状态")
+        layout.setContentsMargins(16, 12, 16, 0)
+        layout.setSpacing(0)
+        header = PageHeader("系统设置", "窗口行为 · 统一配置 · 同步与重试 · 日志与数据库状态")
         layout.addWidget(header)
 
-        # 窗口行为设置卡片
+        # 整页滚动容器（对齐 sync/group 页做法）：窗口变矮时不再挤压卡片导致重叠
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll_w = QWidget()
+        grid = QGridLayout(scroll_w)
+        grid.setContentsMargins(0, 4, 0, 12)
+        grid.setHorizontalSpacing(theme.SPACING)
+        grid.setVerticalSpacing(theme.SPACING)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        scroll.setWidget(scroll_w)
+        layout.addWidget(scroll, 1)
+
+        # ---- 左列：窗口行为设置 ----
         card1, card1_lay = _card_frame("窗口行为设置")
         form = QFormLayout()
-        form.setContentsMargins(0, 0, 0, 0)
+        form.setContentsMargins(0, 4, 0, 4)
+        form.setSpacing(12)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.startup_check = QCheckBox("开机启动（尚未实现，禁用）")
         self.startup_check.setEnabled(False)
         self.startup_check.setToolTip("开机自启动将在后续阶段实现（需要注册表/启动项写入，本轮不开发）")
@@ -147,14 +165,23 @@ class SettingsPage(QWidget):
         self.update_check.setToolTip("更新服务器尚未开发，检查更新将在后续阶段实现")
         form.addRow("检查更新", self.update_check)
         card1_lay.addLayout(form)
-        layout.addWidget(card1)
+        card1_lay.addWidget(hint("关闭窗口行为说明：选择「最小化到托盘」后，点击关闭按钮程序转入系统托盘继续运行"
+                                 "（后台调度/同步不中断）；选择「退出」则走安全关闭流程（等待后台任务收尾，不强制终止）。"
+                                 "托盘图标双击可恢复窗口，右键菜单可退出。默认关闭行为为「退出」。", "info"))
+        save = QPushButton("保存窗口设置")
+        save.clicked.connect(self.save_window_settings)
+        card1_lay.addWidget(save)
+        grid.addWidget(card1, 0, 0, Qt.AlignTop)
 
-        # ---- TP-SET-001 统一配置管理（类型/范围校验 + 敏感掩码 + 变更审计） ----
+        # ---- 右列：TP-SET-001 统一配置管理（类型/范围校验 + 敏感掩码 + 变更审计） ----
         cfg = getattr(win, "config", None)
         card_cfg, cfg_lay = _card_frame("统一配置（运行参数 · 同步 · 安全）")
         self._cfg = cfg
         cfg_form = QFormLayout()
-        cfg_form.setContentsMargins(0, 0, 0, 0)
+        cfg_form.setContentsMargins(0, 4, 0, 4)
+        cfg_form.setSpacing(12)
+        cfg_form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        cfg_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         cfg_lay.addLayout(cfg_form)
         self._cfg_form = cfg_form
         if cfg is not None:
@@ -176,6 +203,12 @@ class SettingsPage(QWidget):
             self.cfg_enforce = QCheckBox("强制授权校验（未授权拦截任务执行）")
             self.cfg_enforce.setToolTip("与软件授权页同一开关（enforce_license_gate），开启后调度每轮校验授权")
             cfg_form.addRow("授权门控", self.cfg_enforce)
+            self.cfg_real_send = QCheckBox("启用真实发送（模拟人工键鼠发送到企业微信群）")
+            self.cfg_real_send.setToolTip(
+                "默认关闭＝所有发送均为模拟。开启后：任务执行时自动激活企业微信窗口，"
+                "按群映射后的实际群名搜索会话并粘贴发送（发送时请勿操作鼠标键盘；"
+                "群名未映射的任务会被拒绝发送）。")
+            cfg_form.addRow("真实发送", self.cfg_real_send)
             self.cfg_node_label = QLabel()
             self.cfg_node_label.setWordWrap(True)
             cfg_form.addRow("节点 wxid", self.cfg_node_label)
@@ -183,6 +216,7 @@ class SettingsPage(QWidget):
             self.cfg_platform_label.setWordWrap(True)
             cfg_form.addRow("平台配置", self.cfg_platform_label)
         cfg_bar = QHBoxLayout()
+        cfg_bar.setSpacing(8)
         cfg_save = QPushButton("保存配置")
         cfg_save.clicked.connect(self._save_unified_config)
         cfg_bar.addWidget(cfg_save)
@@ -199,12 +233,13 @@ class SettingsPage(QWidget):
         self.cfg_status = QLabel("")
         self.cfg_status.setWordWrap(True)
         cfg_lay.addWidget(self.cfg_status)
-        layout.addWidget(card_cfg)
+        grid.addWidget(card_cfg, 0, 1, Qt.AlignTop)
 
-        bar = QHBoxLayout()
-        save = QPushButton("保存窗口设置")
-        save.clicked.connect(self.save_window_settings)
-        bar.addWidget(save)
+        # ---- 横向工具条 ----
+        bar_wrap = QWidget()
+        bar = QHBoxLayout(bar_wrap)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(8)
         sync_settings = QPushButton("同步与重试设置")
         sync_settings.setProperty("btnKind", "secondary")
         sync_settings.clicked.connect(win.open_settings)
@@ -219,18 +254,15 @@ class SettingsPage(QWidget):
         ops_btn.clicked.connect(self._open_ops_panel)
         bar.addWidget(ops_btn)
         bar.addStretch(1)
-        layout.addLayout(bar)
+        grid.addWidget(bar_wrap, 1, 0, 1, 2)
 
-        # 数据库状态卡片
-        card2, il = _card_frame("数据库状态")
+        # ---- 数据库状态卡片（整行） ----
+        card2, il = _card_frame("数据库状态", body_spacing=8)
         self.db_label = QLabel()
         self.db_label.setWordWrap(True)
         il.addWidget(self.db_label)
-        layout.addWidget(card2)
-        layout.addWidget(hint("关闭窗口行为说明：选择「最小化到托盘」后，点击关闭按钮程序转入系统托盘继续运行"
-                              "（后台调度/同步不中断）；选择「退出」则走安全关闭流程（等待后台任务收尾，不强制终止）。"
-                              "托盘图标双击可恢复窗口，右键菜单可退出。默认关闭行为为「退出」（走安全关闭流程）。", "info"))
-        layout.addStretch(1)
+        grid.addWidget(card2, 2, 0, 1, 2, Qt.AlignTop)
+        grid.setRowStretch(3, 1)
         self.refresh()
 
     def refresh(self):
@@ -279,6 +311,9 @@ class SettingsPage(QWidget):
         self.cfg_enforce.blockSignals(True)
         self.cfg_enforce.setChecked(cfg.get_enforce_license())
         self.cfg_enforce.blockSignals(False)
+        self.cfg_real_send.blockSignals(True)
+        self.cfg_real_send.setChecked(cfg.get_real_send())
+        self.cfg_real_send.blockSignals(False)
         node = cfg.get_node_wxid()
         state_map = {"configured": "已配置", "unconfigured": "未配置",
                      "pending_confirm": "待确认"}
@@ -314,6 +349,17 @@ class SettingsPage(QWidget):
                 problems.append("授权门控切换已取消")
             else:
                 cfg.set_enforce_license(self.cfg_enforce.isChecked())
+        if self.cfg_real_send.isChecked() != cfg.get_real_send():
+            enabling = self.cfg_real_send.isChecked()
+            if not self._confirm_real_send_toggle(enabling):
+                self.cfg_real_send.blockSignals(True)
+                self.cfg_real_send.setChecked(not enabling)
+                self.cfg_real_send.blockSignals(False)
+                problems.append("真实发送切换已取消")
+            else:
+                cfg.set_real_send(enabling)
+                if hasattr(self.win, "_refresh_topbar"):
+                    self.win._refresh_topbar()
         if problems:
             self.cfg_status.setText("部分配置未保存：" + "；".join(problems))
             QMessageBox.warning(self, "配置校验", "以下配置项被拒绝：\n" + "\n".join(problems))
@@ -330,6 +376,26 @@ class SettingsPage(QWidget):
             return box.exec() == QMessageBox.Yes
         box.setWindowTitle("关闭强制授权校验")
         box.setText("关闭后调度执行不再校验软件授权（开发测试模式）。\n\n确认关闭？")
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        return box.exec() == QMessageBox.Yes
+
+    def _confirm_real_send_toggle(self, enabling: bool) -> bool:
+        box = QMessageBox(self)
+        if enabling:
+            box.setWindowTitle("开启真实发送")
+            box.setText("开启后：任务执行将通过模拟人工键鼠（激活企业微信窗口 → 搜索群 → "
+                        "粘贴 → Enter）把消息【真实发送】到企业微信群，群内成员可见！\n\n"
+                        "使用前提与注意事项：\n"
+                        "1. 企业微信保持登录，且允许程序切换前台窗口；\n"
+                        "2. 发送瞬间请勿操作鼠标键盘，发送期间软件互斥排队；\n"
+                        "3. 任务群必须已在「群配置管理」建立到实际企微群名的映射，"
+                        "未映射的任务会被拒绝发送；\n"
+                        "4. 发送结果不确定的任务会转「待人工核验」，绝不自动重发。\n\n"
+                        "确认开启真实发送？")
+            box.setIcon(QMessageBox.Warning)
+        else:
+            box.setWindowTitle("关闭真实发送")
+            box.setText("关闭后所有发送恢复为模拟结果（不触碰企业微信）。\n\n确认关闭？")
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         return box.exec() == QMessageBox.Yes
 
