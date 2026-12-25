@@ -12,8 +12,8 @@
 |------|-----|
 | 版本号 | 0.2.1（候选版本，待审核） |
 | 开发分支 | feature/TP-UI-STD-002-ui004-redesign |
-| 最新 Commit | 本轮提交包含 TP-SXJOB-FILTER-001、企业微信真实发送、UI 布局优化（系统卡/底部栏隐藏、页面左右分区、logo）与 sxjob URL 修复；提交前本地 HEAD 为 732d8cee452fab1439239f2cb62bb9f7c52105ca，远程 HEAD e084a43e67f6dd3efaf20d51008e37de225e409c（本轮 push 后以 GitHub 实际为准） |
-| 最后迭代 | TP-SXJOB-FILTER-001 职位筛选与测试拉取 + 真实发送（本地开发完成，待 ChatGPT 独立复审） |
+| 最新 Commit | 功能提交 `3ce6660f4d80744de5a422ef0d698b14fd3ebee5`（TP-SXJOB-FILTER-001 + 企业微信真实发送 + UI 布局优化 + sxjob URL 修复）；整合 ChatGPT 侧任务书提交（e084a43/9657d23）后，远程 HEAD = 合并提交 `8915c69e30cc3e814d8e868f3ebf2e2a4ed37e95`，**推送成功** |
+| 最后迭代 | TP-SXJOB-FILTER-001 职位筛选与测试拉取 + 真实发送（本地开发完成+已入库远程，待 ChatGPT 独立复审） |
 
 ## 已完成任务
 
@@ -44,6 +44,7 @@
 | TP-CALLBACK-001 | 任务推送回填（外部真实 Webhook 部分） | 内部事件总线/契约已完成（2026-12-24 本地开发）；外部 Webhook 待对端契约（阻塞） |
 | TP-MINI-001 | 小程序详情页配置 | 待定 |
 | TP-NOTIFY-001 | 通知机制（外部企微/飞书推送渠道） | 应用内通知+系统托盘已完成本地开发（2026-12-24，SCHEMA v9，专项 30 项测试通过）；外部 IM 渠道待对端契约（阻塞） |
+| TP-ARCH-001 | 产品业务模型与现有架构对照审计（ChatGPT 任务书，9657d23 入库） | 任务书位于 docs/development_tasks/，待阅读确认后启动 |
 
 ## 已知问题
 
